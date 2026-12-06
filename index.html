@@ -2783,8 +2783,15 @@ function fundingList(section){
   return state.funding[section];
 }
 
-function fundingTotal(section){
-  return fundingList(section).reduce(function(sum, f){ return sum + (Number(f.amount) || 0); }, 0);
+function fundingTotal(section, field){
+  field = field || "amount";
+  return fundingList(section).reduce(function(sum, f){ return sum + (Number(f[field]) || 0); }, 0);
+}
+// The part of a fund not set aside for programming.
+function fundNonProgramming(f){ return (Number(f.amount) || 0) - (Number(f.programming) || 0); }
+function fundOtherCellHTML(f){
+  var other = fundNonProgramming(f);
+  return '<span' + (other < 0 ? ' style="color:#DC2626;" title="Programming is more than the fund amount"' : '') + '>' + fmtMoney(other) + '</span>';
 }
 
 function fundingHTML(){
@@ -2798,10 +2805,10 @@ function fundingHTML(){
         '<button class="btn btn-primary btn-sm" data-action="add-fund" data-section="' + section + '">+ Add fund</button>' +
       '</div>' +
       '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
+        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Part of this fund set aside for programming">Programming</th><th title="Amount minus Programming">Other</th><th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
       '</tr></thead><tbody>';
     if (!funds.length){
-      html += '<tr><td colspan="9" style="color:var(--text-faint);font-size:12.5px;padding:12px;">No ' + pair[1].toLowerCase() + ' yet.</td></tr>';
+      html += '<tr><td colspan="11" style="color:var(--text-faint);font-size:12.5px;padding:12px;">No ' + pair[1].toLowerCase() + ' yet.</td></tr>';
     }
     funds.forEach(function(fund){
       var a = '" data-section="' + section + '" data-fund="' + fund.id + '"';
@@ -2811,6 +2818,8 @@ function fundingHTML(){
         '<td><input type="date" value="' + attr(fund.applicationDate||"") + '" data-fund-field="applicationDate' + a + '></td>' +
         '<td><input type="text" value="' + attr(fund.cfoap||"") + '" data-fund-field="cfoap' + a + '></td>' +
         '<td><input type="number" step="0.01" value="' + (fund.amount||0) + '" data-fund-field="amount' + a + '></td>' +
+        '<td><input type="number" step="0.01" min="0" value="' + (fund.programming||0) + '" data-fund-field="programming' + a + '></td>' +
+        '<td class="sr-money" id="fund-other-' + fund.id + '" style="white-space:nowrap;">' + fundOtherCellHTML(fund) + '</td>' +
         '<td><input type="date" value="' + attr(fund.startDate||"") + '" data-fund-field="startDate' + a + '></td>' +
         '<td><input type="date" value="' + attr(fund.endDate||"") + '" data-fund-field="endDate' + a + '></td>' +
         '<td><input type="text" placeholder="Notes" value="' + attr(fund.notes||"") + '" data-fund-field="notes' + a + ' style="min-width:200px;"></td>' +
@@ -2821,7 +2830,9 @@ function fundingHTML(){
       '</tr>';
     });
     html += '</tbody><tfoot>' +
-      '<tr><td colspan="4">Total</td><td id="funding-total-' + section + '">' + fmtMoney(fundingTotal(section)) + '</td><td colspan="4"></td></tr>' +
+      '<tr><td colspan="4">Total</td><td id="funding-total-' + section + '">' + fmtMoney(fundingTotal(section)) + '</td>' +
+        '<td id="funding-prog-total-' + section + '">' + fmtMoney(fundingTotal(section, "programming")) + '</td>' +
+        '<td id="funding-other-total-' + section + '">' + fmtMoney(fundingTotal(section) - fundingTotal(section, "programming")) + '</td><td colspan="4"></td></tr>' +
       '</tfoot></table></div></div>';
   });
   return html;
@@ -2906,14 +2917,16 @@ function sourceReportData(source){
   var funds = [];
   FUNDING_SECTIONS.forEach(function(pair){
     fundingList(pair[0]).forEach(function(f){
-      if (sameSource(f.source, source) && fundInBudgetYear(f)) funds.push({ status: pair[0] === "current" ? "Current" : "Potential", name: f.name || "", applicationDate: f.applicationDate || "", cfoap: f.cfoap || "", amount: Number(f.amount) || 0, startDate: f.startDate || "", endDate: f.endDate || "", notes: f.notes || "" });
+      if (sameSource(f.source, source) && fundInBudgetYear(f)) funds.push({ status: pair[0] === "current" ? "Current" : "Potential", name: f.name || "", applicationDate: f.applicationDate || "", cfoap: f.cfoap || "", amount: Number(f.amount) || 0, programming: Number(f.programming) || 0, startDate: f.startDate || "", endDate: f.endDate || "", notes: f.notes || "" });
     });
   });
   var awarded = funds.reduce(function(t, f){ return t + (f.status === "Current" ? f.amount : 0); }, 0);
   var pending = funds.reduce(function(t, f){ return t + (f.status === "Potential" ? f.amount : 0); }, 0);
+  // Programming counts only awarded (Current) funds; pending money isn't available yet.
+  var programming = funds.reduce(function(t, f){ return t + (f.status === "Current" ? f.programming : 0); }, 0);
   var allocated = allocations.reduce(function(t, a){ return t + a.amount; }, 0);
   var spent = spending.reduce(function(t, x){ return t + x.amount; }, 0);
-  return { funds: funds, allocations: allocations, spending: spending, awarded: awarded, pending: pending, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+  return { funds: funds, allocations: allocations, spending: spending, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
 }
 
 // Remaining is only meaningful against a Proposed Budget for that year.
@@ -2991,28 +3004,32 @@ function sourceReportHTML(){
 
   if (!selected){
     if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Proposed Budget subtopics and event line items.");
-    var sumAwarded = 0, sumPending = 0, sumAllocated = 0, sumSpent = 0;
+    var sumAwarded = 0, sumPending = 0, sumProgramming = 0, sumAllocated = 0, sumSpent = 0;
     html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Allocated (Proposed)</th><th style="text-align:right;">Spent (Events)</th><th style="text-align:right;">Remaining</th>' +
+      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Programming</th><th style="text-align:right;">Allocated (Proposed)</th><th style="text-align:right;">Spent (Events)</th><th style="text-align:right;">Remaining</th><th style="text-align:right;" title="Programming minus spent">Programming Remaining</th>' +
     '</tr></thead><tbody>';
     sources.forEach(function(n){
       var d = sourceReportData(n);
-      sumAwarded += d.awarded; sumPending += d.pending; sumAllocated += d.allocated; sumSpent += d.spent;
+      sumAwarded += d.awarded; sumPending += d.pending; sumProgramming += d.programming; sumAllocated += d.allocated; sumSpent += d.spent;
       html += '<tr>' +
         '<td><a href="#" data-action="open-source-report" data-name="' + attr(n) + '" style="font-weight:600;color:var(--blue-800);text-decoration:none;">' + esc(n) + '</a></td>' +
         '<td class="sr-money">' + fmtMoney(d.awarded) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.pending) + '</td>' +
+        '<td class="sr-money">' + fmtMoney(d.programming) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.allocated) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.spent) + '</td>' +
         '<td class="sr-money"' + (d.remaining < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtRemaining(d.remaining) + '</td>' +
+        '<td class="sr-money"' + (d.programmingRemaining < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(d.programmingRemaining) + '</td>' +
       '</tr>';
     });
     html += '</tbody><tfoot><tr><td>Total</td>' +
       '<td class="sr-money">' + fmtMoney(sumAwarded) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumPending) + '</td>' +
+      '<td class="sr-money">' + fmtMoney(sumProgramming) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumAllocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumSpent) + '</td>' +
       '<td class="sr-money">' + fmtRemaining(sourceReportData("").remaining === null ? null : sumAllocated - sumSpent) + '</td>' +
+      '<td class="sr-money"' + (sumProgramming - sumSpent < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(sumProgramming - sumSpent) + '</td>' +
     '</tr></tfoot></table></div>';
     return html;
   }
@@ -3021,9 +3038,11 @@ function sourceReportHTML(){
   html += '<div class="sr-stats">' +
     '<div class="sr-stat"><div class="sr-stat-label">Awarded (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.awarded) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Pending (Potential Funding)</div><div class="sr-stat-value">' + fmtMoney(d.pending) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Programming (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.programming) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Allocated (Proposed Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Spent (event line items)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '">' + fmtRemaining(d.remaining) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Programming remaining (programming &minus; spent)</div><div class="sr-stat-value' + (d.programmingRemaining < 0 ? ' over' : '') + '">' + fmtMoney(d.programmingRemaining) + '</div></div>' +
   '</div>';
 
   var fyNow = selectedBudgetYear();
@@ -3031,8 +3050,8 @@ function sourceReportHTML(){
   html += srCardHTML("funds", "Funds &amp; Grants", d.funds.length, d.awarded + d.pending, !d.funds.length
     ? '<div class="pb-empty-note">No funds on the Funding tab are linked to ' + esc(selected) + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + '. Pick it in the Funding Source column there.</div>'
     : srGroupsHTML("funds", d.funds, function(f){ return f.status === "Current" ? "Current Funding" : "Potential Funding"; },
-        ["Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes"],
-        function(f){ return [esc(f.name), esc(f.applicationDate), esc(f.cfoap), esc(f.startDate), esc(f.endDate), esc(f.notes)]; }));
+        ["Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes", "Programming"],
+        function(f){ return [esc(f.name), esc(f.applicationDate), esc(f.cfoap), esc(f.startDate), esc(f.endDate), esc(f.notes), '<span style="font-family:var(--font-mono);white-space:nowrap;">' + fmtMoney(f.programming) + '</span>']; }));
 
   html += srCardHTML("allocations", "Allocations", d.allocations.length, d.allocated, !d.allocations.length
     ? '<div class="pb-empty-note">' + (fyNow !== null && fyNow !== proposedBudgetYear()
@@ -3055,17 +3074,17 @@ function exportSourceReportCSV(){
   var rows, filename;
   if (!selected){
     rows = [["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], [],
-      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Allocated (Proposed)", "Spent (Events)", "Remaining"]];
+      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Programming", "Allocated (Proposed)", "Spent (Events)", "Remaining", "Programming Remaining"]];
     fundingSources().forEach(function(n){
       var d = sourceReportData(n);
-      rows.push([n, d.awarded.toFixed(2), d.pending.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2)]);
+      rows.push([n, d.awarded.toFixed(2), d.pending.toFixed(2), d.programming.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2), d.programmingRemaining.toFixed(2)]);
     });
     filename = "funding-sources-summary-" + (selectedBudgetYear() === null ? "all-years" : fiscalYearLabel(selectedBudgetYear()).replace("\u2013", "-")) + ".csv";
   } else {
     var d = sourceReportData(selected);
-    rows = [["Funding source", selected], ["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], ["Awarded", d.awarded.toFixed(2)], ["Pending", d.pending.toFixed(2)], ["Allocated", d.allocated.toFixed(2)], ["Spent", d.spent.toFixed(2)], ["Remaining", d.remaining === null ? "" : d.remaining.toFixed(2)], [],
-      ["FUNDS & GRANTS"], ["Status", "Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes", "Amount"]];
-    d.funds.forEach(function(f){ rows.push([f.status, f.name, f.applicationDate, f.cfoap, f.startDate, f.endDate, f.notes, f.amount.toFixed(2)]); });
+    rows = [["Funding source", selected], ["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], ["Awarded", d.awarded.toFixed(2)], ["Pending", d.pending.toFixed(2)], ["Programming", d.programming.toFixed(2)], ["Allocated", d.allocated.toFixed(2)], ["Spent", d.spent.toFixed(2)], ["Remaining", d.remaining === null ? "" : d.remaining.toFixed(2)], ["Programming Remaining", d.programmingRemaining.toFixed(2)], [],
+      ["FUNDS & GRANTS"], ["Status", "Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes", "Amount", "Programming"]];
+    d.funds.forEach(function(f){ rows.push([f.status, f.name, f.applicationDate, f.cfoap, f.startDate, f.endDate, f.notes, f.amount.toFixed(2), f.programming.toFixed(2)]); });
     rows.push([], ["ALLOCATIONS"], ["Category", "Subtopic", "Amount"]);
     d.allocations.forEach(function(a){ rows.push([a.category, a.subtopic, a.amount.toFixed(2)]); });
     rows.push([], ["SPENDING"], ["Event", "Event Date", "General", "Company", "CFOAP", "Order Date", "Total Cost"]);
@@ -3816,7 +3835,7 @@ var ACTIONS = {
     }, 30);
   },
   "add-fund": function(t){
-    var fund = { id: uid(), name: "", source: "", applicationDate: "", cfoap: "", amount: 0, startDate: "", endDate: "", notes: "" };
+    var fund = { id: uid(), name: "", source: "", applicationDate: "", cfoap: "", amount: 0, programming: 0, startDate: "", endDate: "", notes: "" };
     fundingList(t.getAttribute("data-section")).push(fund);
     saveState(); render();
     setTimeout(function(){
@@ -3977,10 +3996,18 @@ document.addEventListener("input", function(e){
     var fund = fundingList(t.getAttribute("data-section")).find(function(f){ return f.id === t.getAttribute("data-fund"); });
     if (fund){
       var fundField = t.getAttribute("data-fund-field");
-      fund[fundField] = fundField === "amount" ? (parseFloat(t.value) || 0) : t.value;
-      if (fundField === "amount"){
-        var fundTotalEl = document.getElementById("funding-total-" + t.getAttribute("data-section"));
-        if (fundTotalEl) fundTotalEl.textContent = fmtMoney(fundingTotal(t.getAttribute("data-section")));
+      var fundNumeric = fundField === "amount" || fundField === "programming";
+      fund[fundField] = fundNumeric ? (parseFloat(t.value) || 0) : t.value;
+      if (fundNumeric){
+        var fundSection = t.getAttribute("data-section");
+        var fundTotalEl = document.getElementById("funding-total-" + fundSection);
+        if (fundTotalEl) fundTotalEl.textContent = fmtMoney(fundingTotal(fundSection));
+        var progTotalEl = document.getElementById("funding-prog-total-" + fundSection);
+        if (progTotalEl) progTotalEl.textContent = fmtMoney(fundingTotal(fundSection, "programming"));
+        var otherTotalEl = document.getElementById("funding-other-total-" + fundSection);
+        if (otherTotalEl) otherTotalEl.textContent = fmtMoney(fundingTotal(fundSection) - fundingTotal(fundSection, "programming"));
+        var otherCellEl = document.getElementById("fund-other-" + fund.id);
+        if (otherCellEl) otherCellEl.innerHTML = fundOtherCellHTML(fund);
       }
     }
     saveState();
