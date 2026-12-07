@@ -729,6 +729,7 @@ function migrateAttendedIfNeeded(s){
 }
 
 var DEFAULT_FUNDING_SOURCES = ["Apple", "CME Group", "Fry Foundation", "Google"];
+var DEFAULT_RESOURCE_AREAS = ["DPI CS Educator Newsletter", "Program Flyers", "Conference Flyers", "Partner Events"];
 
 function defaultState(){
   var s = {
@@ -742,6 +743,7 @@ function defaultState(){
     calendarCursor: "2026-06",
     attendanceSortBy: "lastName",
     resourceLinks: [],
+    resourceAreas: DEFAULT_RESOURCE_AREAS.slice(),
     holidaysSeeded: false,
     budgetBoardIds: ["board-cs-educator", "board-summer", "board-ai-ambass"],
     attendanceBoardIds: ["board-cs-educator", "board-ai-ambass", "board-summer"],
@@ -3097,32 +3099,81 @@ function exportSourceReportCSV(){
 /* ============================================================
    Resources view
    ============================================================ */
+// "Other" is always the last area and catches links with no (or a deleted) area.
+var OTHER_RESOURCE_AREA = "Other";
+
+function resourceAreas(){
+  state.resourceAreas = (state.resourceAreas || []).filter(function(a){ return a && a.trim() && !sameArea(a, OTHER_RESOURCE_AREA); });
+  return state.resourceAreas;
+}
+function allResourceAreas(){ return resourceAreas().concat([OTHER_RESOURCE_AREA]); }
+function sameArea(a, b){ return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase(); }
+function linkArea(l){
+  var match = resourceAreas().find(function(a){ return sameArea(a, l.area); });
+  return match || OTHER_RESOURCE_AREA;
+}
+
 function sortedResourceLinks(){
   return state.resourceLinks.slice().sort(function(a, b){ return (a.title||"").toLowerCase().localeCompare((b.title||"").toLowerCase()); });
 }
 
+// Open/closed state of each area is per browser session, like the Source Report.
+function resourceAreaCollapsed(area){ return !!(ui.resourceCollapsed && ui.resourceCollapsed[area.toLowerCase()]); }
+
 function resourcesViewHTML(){
   var html = '<div class="toolbar"><h2 class="page-title">Resources</h2><div class="grow"></div>' +
+    '<button class="btn" data-action="add-resource-area">+ New area</button>' +
     '<button class="btn btn-primary" data-action="add-link">+ Add link</button>' +
   '</div>';
   var links = sortedResourceLinks();
-  if (!links.length){
-    html += emptyState("No links yet.", "Add links to meeting agendas, budget documents, or anything else your team needs handy.");
-    return html;
-  }
-  html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Title</th><th>Notes</th><th></th></tr></thead><tbody>';
-  links.forEach(function(l){
-    html += '<tr>' +
-      '<td><a href="' + attr(normalizeUrl(l.url)) + '" target="_blank" rel="noopener noreferrer" style="font-weight:600;color:var(--blue-800);">' + esc(l.title) + '</a></td>' +
-      '<td style="color:var(--text-muted);">' + esc(l.notes||"") + '</td>' +
-      '<td style="white-space:nowrap;">' +
-        '<button class="row-action" style="color:var(--blue-800);" data-action="edit-link" data-id="' + l.id + '" title="Edit">&#9998;</button>' +
-        '<button class="row-action" data-action="delete-link" data-id="' + l.id + '" title="Delete">&times;</button>' +
-      '</td>' +
-      '</tr>';
+  allResourceAreas().forEach(function(area){
+    var items = links.filter(function(l){ return linkArea(l) === area; });
+    var collapsed = resourceAreaCollapsed(area);
+    var isOther = area === OTHER_RESOURCE_AREA;
+    html += '<div class="pb-category sr-card">' +
+      '<div class="pb-category-header">' +
+        '<button type="button" class="pb-toggle" data-action="toggle-resource-area" data-area="' + attr(area) + '" title="' + (collapsed ? "Expand" : "Collapse") + '">' + (collapsed ? "&#9656;" : "&#9662;") + '</button>' +
+        '<span class="sr-card-title" data-action="toggle-resource-area" data-area="' + attr(area) + '" style="cursor:pointer;">' + esc(area) + '</span>' +
+        '<span class="sr-card-count">' + items.length + (items.length === 1 ? " link" : " links") + '</span>' +
+        (isOther ? '' :
+          '<button type="button" class="row-action" data-action="rename-resource-area" data-area="' + attr(area) + '" title="Rename area">&#9998;</button>' +
+          '<button type="button" class="row-action" data-action="delete-resource-area" data-area="' + attr(area) + '" title="Delete area">&times;</button>') +
+        '<button type="button" class="btn btn-sm" data-action="add-link" data-area="' + attr(area) + '">+ Add link</button>' +
+      '</div>';
+    if (!collapsed){
+      html += '<div class="sr-card-body">';
+      if (!items.length){
+        html += '<div class="pb-empty-note">No links in ' + esc(area) + ' yet.</div>';
+      } else {
+        html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Title</th><th>Notes</th><th></th></tr></thead><tbody>';
+        items.forEach(function(l){
+          html += '<tr>' +
+            '<td><a href="' + attr(normalizeUrl(l.url)) + '" target="_blank" rel="noopener noreferrer" style="font-weight:600;color:var(--blue-800);">' + esc(l.title) + '</a></td>' +
+            '<td style="color:var(--text-muted);">' + esc(l.notes||"") + '</td>' +
+            '<td style="white-space:nowrap;width:1%;">' +
+              '<button class="row-action" style="color:var(--blue-800);" data-action="edit-link" data-id="' + l.id + '" title="Edit">&#9998;</button>' +
+              '<button class="row-action" data-action="delete-link" data-id="' + l.id + '" title="Delete">&times;</button>' +
+            '</td>' +
+            '</tr>';
+        });
+        html += '</tbody></table></div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
   });
-  html += '</tbody></table></div>';
   return html;
+}
+
+function resourceAreaModalHTML(oldName){
+  return '<form data-submit-action="submit-resource-area" data-old="' + attr(oldName || "") + '">' +
+    '<div class="modal-header"><h3>' + (oldName ? "Rename area" : "New area") + '</h3><button type="button" class="modal-close" data-action="close-modal">&times;</button></div>' +
+    '<div class="modal-body">' +
+      '<div class="field"><label>Area name</label><input type="text" name="areaName" required value="' + attr(oldName || "") + '" placeholder="e.g. Workshop Slides"></div>' +
+      '<div id="resource-area-error" style="color:#DC2626;font-size:12.5px;display:none;"></div>' +
+    '</div>' +
+    '<div class="modal-footer"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">' + (oldName ? "Save" : "Add area") + '</button></div>' +
+  '</form>';
 }
 
 function normalizeUrl(u){
@@ -3131,13 +3182,17 @@ function normalizeUrl(u){
   return /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : "https://" + u;
 }
 
-function linkModalHTML(linkId){
+function linkModalHTML(linkId, presetArea){
   var link = linkId ? state.resourceLinks.find(function(l){ return l.id === linkId; }) : null;
   var isNew = !link;
+  var currentArea = link ? linkArea(link) : (presetArea && allResourceAreas().indexOf(presetArea) !== -1 ? presetArea : OTHER_RESOURCE_AREA);
   return '<form id="link-form" data-submit-action="submit-link-form" data-id="' + (link?link.id:"") + '">' +
     '<div class="modal-header"><h3>' + (isNew?"Add link":"Edit link") + '</h3><button type="button" class="modal-close" data-action="close-modal">&times;</button></div>' +
     '<div class="modal-body">' +
       '<div class="field"><label>Title</label><input type="text" name="title" required value="' + attr(link?link.title:"") + '" placeholder="e.g. October Budget Meeting Agenda"></div>' +
+      '<div class="field"><label>Area</label><select name="area">' +
+        allResourceAreas().map(function(a){ return '<option value="' + attr(a) + '"' + (a === currentArea ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join("") +
+      '</select></div>' +
       '<div class="field"><label>URL</label><input type="text" name="url" required value="' + attr(link?link.url:"") + '" placeholder="https://..."></div>' +
       '<div class="field"><label>Notes <span style="font-weight:400;color:var(--text-faint);">(optional)</span></label><input type="text" name="notes" value="' + attr(link?link.notes:"") + '" placeholder="e.g. Teacher training meeting, Sept 2026"></div>' +
     '</div>' +
@@ -3389,7 +3444,45 @@ var ACTIONS = {
     saveState(); render();
   },
   "edit-board": function(t){ openModal(boardModalHTML(t.getAttribute("data-id"))); },
-  "add-link": function(){ openModal(linkModalHTML(null)); },
+  "add-link": function(t){ openModal(linkModalHTML(null, t && t.getAttribute ? t.getAttribute("data-area") : null)); },
+  "toggle-resource-area": function(t){
+    var key = (t.getAttribute("data-area") || "").toLowerCase();
+    ui.resourceCollapsed = ui.resourceCollapsed || {};
+    ui.resourceCollapsed[key] = !ui.resourceCollapsed[key];
+    render();
+  },
+  "add-resource-area": function(){ openModal(resourceAreaModalHTML(null)); },
+  "rename-resource-area": function(t){ openModal(resourceAreaModalHTML(t.getAttribute("data-area"))); },
+  "submit-resource-area": function(form){
+    var name = (new FormData(form).get("areaName") || "").toString().trim();
+    var oldName = form.getAttribute("data-old") || "";
+    if (!name) return;
+    var clash = allResourceAreas().some(function(a){ return sameArea(a, name) && !sameArea(a, oldName); });
+    if (clash){
+      var err = document.getElementById("resource-area-error");
+      if (err){ err.textContent = 'There is already an area called "' + name + '".'; err.style.display = ""; }
+      return;
+    }
+    var areas = resourceAreas();
+    if (oldName){
+      var idx = areas.findIndex(function(a){ return sameArea(a, oldName); });
+      if (idx !== -1) areas[idx] = name;
+      state.resourceLinks.forEach(function(l){ if (sameArea(l.area, oldName)) l.area = name; });
+      if (ui.resourceCollapsed && ui.resourceCollapsed[oldName.toLowerCase()]){ ui.resourceCollapsed[name.toLowerCase()] = true; }
+    } else {
+      areas.push(name);
+    }
+    saveState(); closeModal(); render();
+  },
+  "delete-resource-area": function(t){
+    var area = t.getAttribute("data-area");
+    var n = state.resourceLinks.filter(function(l){ return linkArea(l) === area; }).length;
+    confirmModal('Delete the "' + area + '" area?' + (n ? ' Its ' + n + ' link' + (n === 1 ? '' : 's') + ' will move to Other.' : ''), function(){
+      state.resourceAreas = resourceAreas().filter(function(a){ return !sameArea(a, area); });
+      state.resourceLinks.forEach(function(l){ if (sameArea(l.area, area)) l.area = OTHER_RESOURCE_AREA; });
+      saveState(); render();
+    }, { title: "Delete area?" });
+  },
   "edit-link": function(t){ openModal(linkModalHTML(t.getAttribute("data-id"))); },
   "submit-link-form": function(form){
     var fd = new FormData(form);
@@ -3397,12 +3490,13 @@ var ACTIONS = {
     var title = (fd.get("title")||"").toString().trim();
     var url = (fd.get("url")||"").toString().trim();
     var notes = (fd.get("notes")||"").toString().trim();
+    var area = (fd.get("area")||OTHER_RESOURCE_AREA).toString();
     if (!title || !url) return;
     if (id){
       var l = state.resourceLinks.find(function(x){ return x.id === id; });
-      if (l){ l.title = title; l.url = url; l.notes = notes; }
+      if (l){ l.title = title; l.url = url; l.notes = notes; l.area = area; }
     } else {
-      state.resourceLinks.push({ id: uid(), title: title, url: url, notes: notes });
+      state.resourceLinks.push({ id: uid(), title: title, url: url, notes: notes, area: area });
     }
     saveState(); closeModal(); render();
   },
