@@ -350,6 +350,19 @@ td.budget-indent{padding-left:24px;}
 .sr-group .data-table-wrap{border:none;border-radius:0;}
 td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-empty-note{color:var(--text-faint);font-size:12.5px;padding:4px 0;}
+.pb-subtopic-row{flex-wrap:wrap;}
+.pb-fig{font-family:var(--font-mono);font-size:12px;color:var(--text-muted);white-space:nowrap;min-width:120px;}
+.pb-fig b{color:var(--text);font-weight:700;}
+.pb-fig.over b{color:#DC2626;}
+.pb-cat-figs{font-family:var(--font-mono);font-size:12px;color:rgba(255,255,255,0.75);white-space:nowrap;}
+.pb-cat-figs b{color:#fff;font-weight:700;}
+.pb-cat-figs b.over{color:#FCA5A5;}
+.pb-expenses{margin:2px 0 8px 0;padding:10px 12px;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;}
+.pb-expenses table.data-table input{min-width:70px;}
+.pb-expenses-footer{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12.5px;color:var(--text-muted);}
+.bva-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--text-muted);margin-bottom:8px;}
+.bva-legend span{display:inline-flex;align-items:center;gap:6px;}
+.bva-legend i{display:inline-block;width:14px;height:10px;border-radius:2px;}
 .pb-grand-total-row{display:flex;justify-content:flex-end;align-items:center;gap:10px;font-family:var(--font-heading);font-weight:800;font-size:14px;padding:12px 16px;background:#F1F5F9;border:1px solid var(--border);border-radius:var(--radius);}
 
 .li-group{border:1px solid var(--border);border-radius:var(--radius);background:#fff;overflow:hidden;margin-bottom:18px;position:relative;z-index:0;flex-shrink:0;}
@@ -2638,6 +2651,8 @@ function budgetChartsHTML(){
     '</select>' +
   '</div>';
 
+  var pbSection = budgetVsSpentHTML();
+  html = pbSection + '<h3 style="margin:8px 0 10px;font-family:var(--font-heading);font-size:16px;color:var(--blue-800);">Event spending</h3>' + html;
   var hasData = events.some(function(e){ return (e.budgetItems||[]).length; });
   if (!hasData){
     var noun = selectedGroup ? esc(selectedGroup.label) : "this selection";
@@ -2647,6 +2662,121 @@ function budgetChartsHTML(){
   html += '<div class="chart-card"><h4>Total Cost by Event' + titleSuffix + '</h4>' + barChartSVG(events) + '</div>';
   html += '<div class="chart-card"><h4>Total Cost by Funds' + titleSuffix + '</h4>' + donutChartSVG(events) + '</div>';
   return html;
+}
+
+/* ---- Proposed budget vs. recorded expenses ---- */
+var BVA_SPENT = "#13294B", BVA_TRACK = "#E2E8F0", BVA_OVER = "#DC2626";
+
+function budgetVsSpentHTML(){
+  var cats = ((state.proposedBudget && state.proposedBudget.categories) || []);
+  var fy = proposedBudgetYear();
+  var html = '<h3 style="margin:0 0 10px;font-family:var(--font-heading);font-size:16px;color:var(--blue-800);">Proposed budget vs. spent &mdash; ' + fiscalYearLabel(fy) + '</h3>';
+  if (!cats.length) return html + emptyState("No proposed budget yet.", "Add categories on the Proposed Budget tab to compare spending against them.");
+  var proposed = proposedBudgetGrandTotal(), spent = proposedBudgetSpent(), left = proposed - spent;
+  var pct = proposed > 0 ? Math.round(spent / proposed * 100) : null;
+  html += '<div class="sr-stats">' +
+    '<div class="sr-stat"><div class="sr-stat-label">Proposed</div><div class="sr-stat-value">' + fmtMoney(proposed) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Spent</div><div class="sr-stat-value">' + fmtMoney(spent) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Remaining</div><div class="sr-stat-value' + (left < 0 ? ' over' : '') + '">' + fmtMoney(left) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Budget used</div><div class="sr-stat-value' + (pct !== null && pct > 100 ? ' over' : '') + '">' + (pct === null ? "&mdash;" : pct + "%") + '</div></div>' +
+  '</div>';
+  html += '<div class="chart-card"><h4>Spent vs. proposed by category</h4>' +
+    '<div class="bva-legend"><span><i style="background:' + BVA_SPENT + '"></i>Spent</span><span><i style="background:' + BVA_TRACK + '"></i>Proposed (not yet spent)</span><span><i style="background:' + BVA_OVER + '"></i>Over budget</span></div>' +
+    categoryBulletSVG(cats) + '</div>';
+  html += '<div class="chart-card"><h4>Cumulative spending through the school year</h4>' + cumulativeSpendSVG(fy, proposed) + '</div>';
+  return html;
+}
+
+function categoryBulletSVG(cats){
+  var rows = cats.map(function(c){ return { name: c.name || "Untitled category", proposed: proposedCategoryTotal(c), spent: categorySpent(c) }; });
+  var w = 760, rowH = 40, padT = 6, labelW = 190, barX = labelW + 10, barW = 360, valueX = barX + barW + 14;
+  var h = padT * 2 + rows.length * rowH;
+  var max = Math.max.apply(null, rows.map(function(r){ return Math.max(r.proposed, r.spent); }).concat([1]));
+  var sx = function(v){ return v / max * barW; };
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Spent versus proposed amount for each budget category" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  rows.forEach(function(r, i){
+    var y = padT + i * rowH, by = y + 12, bh = 14;
+    var over = r.spent - r.proposed;
+    var tip = r.name + ": spent " + fmtMoney(r.spent) + " of " + fmtMoney(r.proposed) + (over > 0 ? " (over by " + fmtMoney(over) + ")" : " (" + fmtMoney(-over) + " left)");
+    var label = r.name.length > 26 ? r.name.slice(0, 25) + "\u2026" : r.name;
+    svg += '<g><title>' + esc(tip) + '</title>';
+    svg += '<rect x="0" y="' + y + '" width="' + w + '" height="' + rowH + '" fill="transparent"/>';
+    svg += '<text x="' + labelW + '" y="' + (by + 11) + '" font-size="12.5" fill="#1A202C" text-anchor="end">' + esc(label) + '</text>';
+    if (r.proposed > 0) svg += '<rect x="' + barX + '" y="' + by + '" width="' + sx(r.proposed) + '" height="' + bh + '" rx="4" fill="' + BVA_TRACK + '"/>';
+    var within = Math.min(r.spent, r.proposed);
+    if (within > 0) svg += '<rect x="' + barX + '" y="' + by + '" width="' + Math.max(sx(within), 2) + '" height="' + bh + '" rx="4" fill="' + BVA_SPENT + '"/>';
+    if (over > 0){
+      var ox = barX + sx(r.proposed);
+      svg += '<rect x="' + (ox + (r.proposed > 0 ? 2 : 0)) + '" y="' + by + '" width="' + Math.max(sx(over) - (r.proposed > 0 ? 2 : 0), 2) + '" height="' + bh + '" rx="4" fill="' + BVA_OVER + '"/>';
+    }
+    var value = fmtMoney(r.spent) + " of " + fmtMoney(r.proposed);
+    svg += '<text x="' + valueX + '" y="' + (by + 11) + '" font-size="12" fill="#1A202C" font-family="JetBrains Mono, monospace">' + esc(value) + '</text>';
+    if (over > 0) svg += '<text x="' + valueX + '" y="' + (by + 26) + '" font-size="11" fill="#475569"><tspan fill="' + BVA_OVER + '">&#9650;</tspan> Over by ' + esc(fmtMoney(over)) + '</text>';
+    svg += '</g>';
+  });
+  return svg + '</svg>';
+}
+
+function cumulativeSpendSVG(fy, budget){
+  var months = [];
+  for (var m = 0; m < 12; m++){
+    var mm = (FISCAL_YEAR_START_MONTH - 1 + m) % 12, yy = fy + ((FISCAL_YEAR_START_MONTH - 1 + m) >= 12 ? 1 : 0);
+    months.push({ key: yy + "-" + pad(mm + 1), label: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][mm], year: yy, total: 0 });
+  }
+  var any = false;
+  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){
+      (sub.expenses || []).forEach(function(x){
+        var amt = Number(x.amount) || 0;
+        if (!amt) return;
+        any = true;
+        var k = (x.date || "").slice(0, 7), idx = months.findIndex(function(mo){ return mo.key === k; });
+        if (idx === -1) idx = (!k || k < months[0].key) ? 0 : 11; // undated or outside the year: clamp to its ends
+        months[idx].total += amt;
+      });
+    });
+  });
+  if (!any) return '<div class="pb-empty-note">No expenses recorded yet. Use <b>Expenses</b> on a Proposed Budget subtopic to add them.</div>';
+  // Plot up to the current month for this year (whole year for a past year).
+  var todayKey = todayISO().slice(0, 7), lastIdx = 11;
+  if (todayKey >= months[0].key && todayKey <= months[11].key) lastIdx = months.findIndex(function(mo){ return mo.key === todayKey; });
+  for (var j = 11; j > lastIdx; j--){ if (months[j].total) { lastIdx = j; break; } }
+  var running = 0;
+  var pts = months.slice(0, lastIdx + 1).map(function(mo){ running += mo.total; return { label: mo.label, year: mo.year, month: mo.total, cum: running }; });
+  var w = 760, h = 300, padL = 70, padR = 110, padT = 18, padB = 34;
+  var cw = w - padL - padR, ch = h - padT - padB;
+  // Round axis steps (1, 2, 2.5 or 5 x a power of ten) so gridlines read cleanly.
+  var rawStep = Math.max(budget, running, 1) * 1.05 / 4, pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  var step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 10].map(function(m){ return m * pow10; }).find(function(v){ return v >= rawStep; });
+  var maxV = step * 4;
+  var x = function(i){ return padL + (cw * i / 11); };
+  var y = function(v){ return padT + ch - (v / maxV * ch); };
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Cumulative spending by month compared with the total proposed budget" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  for (var g = 0; g <= 4; g++){
+    var gv = maxV * g / 4, gy = y(gv);
+    svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (padL + cw) + '" y2="' + gy + '" stroke="#EEF2F6" stroke-width="1"/>';
+    svg += '<text x="' + (padL - 8) + '" y="' + (gy + 4) + '" font-size="10" fill="#64748B" text-anchor="end">$' + Math.round(gv).toLocaleString() + '</text>';
+  }
+  months.forEach(function(mo, i){
+    svg += '<text x="' + x(i) + '" y="' + (h - 12) + '" font-size="10.5" fill="#64748B" text-anchor="middle">' + mo.label + '</text>';
+  });
+  svg += '<line x1="' + padL + '" y1="' + (padT + ch) + '" x2="' + (padL + cw) + '" y2="' + (padT + ch) + '" stroke="#94A3B8" stroke-width="1"/>';
+  if (budget > 0){
+    svg += '<line x1="' + padL + '" y1="' + y(budget) + '" x2="' + (padL + cw) + '" y2="' + y(budget) + '" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4"/>';
+    svg += '<text x="' + (padL + cw + 8) + '" y="' + (y(budget) + 4) + '" font-size="11" fill="#475569">Budget ' + esc(fmtMoney(budget)) + '</text>';
+  }
+  var path = pts.map(function(p, i){ return (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p.cum).toFixed(1); }).join(" ");
+  svg += '<path d="' + path + '" fill="none" stroke="' + BVA_SPENT + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+  pts.forEach(function(p, i){
+    var tip = p.label + " " + p.year + ": spent " + fmtMoney(p.month) + " this month, " + fmtMoney(p.cum) + " so far";
+    svg += '<g><title>' + esc(tip) + '</title>' +
+      '<circle cx="' + x(i) + '" cy="' + y(p.cum) + '" r="12" fill="transparent"/>' +
+      '<circle cx="' + x(i) + '" cy="' + y(p.cum) + '" r="4" fill="' + (budget > 0 && p.cum > budget ? BVA_OVER : BVA_SPENT) + '" stroke="#fff" stroke-width="2"/></g>';
+  });
+  var lp = pts[pts.length - 1], ly = y(lp.cum);
+  if (budget > 0 && Math.abs(ly - y(budget)) < 14) ly += (ly > y(budget) ? 8 : -8);
+  svg += '<text x="' + (x(pts.length - 1) + 10) + '" y="' + (ly + 4) + '" font-size="11.5" font-weight="700" fill="#1A202C">Spent ' + esc(fmtMoney(lp.cum)) + '</text>';
+  return svg + '</svg>';
 }
 
 function barChartSVG(events){
@@ -2725,6 +2855,70 @@ function proposedBudgetGrandTotal(){
   return categories.reduce(function(sum, cat){ return sum + proposedCategoryTotal(cat); }, 0);
 }
 
+/* ---- Actual expenses recorded against Proposed Budget subtopics ---- */
+function subtopicExpenses(sub){ sub.expenses = sub.expenses || []; return sub.expenses; }
+function subtopicSpent(sub){ return (sub.expenses || []).reduce(function(t, x){ return t + (Number(x.amount) || 0); }, 0); }
+function categorySpent(cat){ return (cat.subtopics || []).reduce(function(t, sub){ return t + subtopicSpent(sub); }, 0); }
+function proposedBudgetSpent(){
+  return ((state.proposedBudget && state.proposedBudget.categories) || []).reduce(function(t, cat){ return t + categorySpent(cat); }, 0);
+}
+function pbFigHTML(label, value, key, over){
+  return '<span class="pb-fig' + (over ? ' over' : '') + '" data-pb-fig="' + key + '">' + label + ' <b>' + fmtMoney(value) + '</b></span>';
+}
+function pbCatFigsHTML(cat){
+  var proposed = proposedCategoryTotal(cat), spent = categorySpent(cat), left = proposed - spent;
+  return 'Spent <b>' + fmtMoney(spent) + '</b> &middot; Left <b' + (left < 0 ? ' class="over"' : '') + '>' + fmtMoney(left) + '</b>';
+}
+function pbGrandHTML(){
+  var proposed = proposedBudgetGrandTotal(), spent = proposedBudgetSpent(), left = proposed - spent;
+  return 'Proposed <span>' + fmtMoney(proposed) + '</span> &nbsp;&middot;&nbsp; Spent <span>' + fmtMoney(spent) + '</span> &nbsp;&middot;&nbsp; Remaining <span' + (left < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(left) + '</span>';
+}
+// Update every Spent/Left figure in place, so typing never loses focus to a re-render.
+function refreshPbFigures(){
+  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){
+      var spent = subtopicSpent(sub), left = (Number(sub.amount) || 0) - spent;
+      var sEl = document.querySelector('[data-pb-fig="spent-' + sub.id + '"]');
+      if (sEl) sEl.outerHTML = pbFigHTML("Spent", spent, "spent-" + sub.id, false);
+      var lEl = document.querySelector('[data-pb-fig="left-' + sub.id + '"]');
+      if (lEl) lEl.outerHTML = pbFigHTML("Left", left, "left-" + sub.id, left < 0);
+      var cnt = document.querySelector('[data-pb-expense-count="' + sub.id + '"]');
+      if (cnt) cnt.textContent = (sub.expenses || []).length;
+    });
+    var cEl = document.querySelector('[data-category-figs="' + cat.id + '"]');
+    if (cEl) cEl.innerHTML = pbCatFigsHTML(cat);
+    var tEl = document.querySelector('[data-category-total="' + cat.id + '"]');
+    if (tEl) tEl.textContent = fmtMoney(proposedCategoryTotal(cat));
+  });
+  var gEl = document.getElementById("pb-grand-figs");
+  if (gEl) gEl.innerHTML = pbGrandHTML();
+}
+
+function expensePanelHTML(cat, sub){
+  var a = ' data-category="' + cat.id + '" data-subtopic="' + sub.id + '"';
+  var expenses = (sub.expenses || []).slice().sort(function(x, y){ return (x.date || "").localeCompare(y.date || ""); });
+  var html = '<div class="pb-expenses">';
+  if (!expenses.length){
+    html += '<div class="pb-empty-note">No expenses recorded for ' + esc(sub.name || "this subtopic") + ' yet.</div>';
+  } else {
+    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th>Amount</th><th></th></tr></thead><tbody>';
+    expenses.forEach(function(x){
+      var b = a + ' data-expense="' + x.id + '"';
+      html += '<tr>' +
+        '<td><input type="date" value="' + attr(x.date || "") + '" data-expense-field="date"' + b + '></td>' +
+        '<td><input type="text" placeholder="What was bought" value="' + attr(x.description || "") + '" data-expense-field="description"' + b + ' style="min-width:200px;"></td>' +
+        '<td><input type="text" placeholder="Vendor" value="' + attr(x.vendor || "") + '" data-expense-field="vendor"' + b + '></td>' +
+        '<td><input type="number" step="0.01" min="0" value="' + (x.amount || 0) + '" data-expense-field="amount"' + b + '></td>' +
+        '<td style="width:1%;"><button type="button" class="row-action" data-action="remove-expense"' + b + ' title="Remove expense">&times;</button></td>' +
+      '</tr>';
+    });
+    html += '</tbody></table></div>';
+  }
+  html += '<div class="pb-expenses-footer"><button type="button" class="btn btn-sm btn-primary" data-action="add-expense"' + a + '>+ Add expense</button>' +
+    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount.</span></div>';
+  return html + '</div>';
+}
+
 function proposedBudgetHTML(){
   var categories = (state.proposedBudget && state.proposedBudget.categories) || [];
   var pbYear = proposedBudgetYear(), cy = currentFiscalYear();
@@ -2748,7 +2942,8 @@ function proposedBudgetHTML(){
     html += '<div class="pb-category-header">' +
       '<button type="button" class="pb-toggle" data-action="toggle-budget-category" data-id="' + cat.id + '" title="' + (cat.collapsed?"Expand":"Collapse") + '">' + (cat.collapsed ? "&#9656;" : "&#9662;") + '</button>' +
       '<input type="text" class="pb-category-name" value="' + attr(cat.name||"") + '" placeholder="Category name" data-proposed-field="name" data-category="' + cat.id + '">' +
-      '<span class="pb-category-total" data-category-total="' + cat.id + '">' + fmtMoney(proposedCategoryTotal(cat)) + '</span>' +
+      '<span class="pb-cat-figs" data-category-figs="' + cat.id + '">' + pbCatFigsHTML(cat) + '</span>' +
+      '<span class="pb-category-total" data-category-total="' + cat.id + '" title="Proposed">' + fmtMoney(proposedCategoryTotal(cat)) + '</span>' +
       '<button type="button" class="btn btn-sm" data-action="add-budget-subtopic" data-category="' + cat.id + '">+ Subtopic</button>' +
       '<button type="button" class="row-action" data-action="remove-budget-category" data-category="' + cat.id + '" title="Delete category">&times;</button>' +
     '</div>';
@@ -2758,19 +2953,25 @@ function proposedBudgetHTML(){
         html += '<div class="pb-empty-note">No subtopics yet.</div>';
       }
       subtopics.forEach(function(sub){
+        var spent = subtopicSpent(sub), left = (Number(sub.amount) || 0) - spent;
+        var open = !!(ui.pbExpensesOpen && ui.pbExpensesOpen[sub.id]);
         html += '<div class="pb-subtopic-row">' +
           '<input type="text" value="' + attr(sub.name||"") + '" placeholder="Subtopic" data-proposed-field="name" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
           fundingSourceSelectHTML(sub.fundingSource, 'data-proposed-field="fundingSource" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"', "Funding source") +
-          '<input type="number" step="0.01" value="' + (sub.amount||0) + '" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
+          '<input type="number" step="0.01" value="' + (sub.amount||0) + '" title="Proposed amount" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
+          pbFigHTML("Spent", spent, "spent-" + sub.id, false) +
+          pbFigHTML("Left", left, "left-" + sub.id, left < 0) +
+          '<button type="button" class="btn btn-sm" data-action="toggle-expenses" data-subtopic="' + sub.id + '" title="Show or hide expenses">' + (open ? "&#9662;" : "&#9656;") + ' Expenses (<span data-pb-expense-count="' + sub.id + '">' + (sub.expenses || []).length + '</span>)</button>' +
           '<button type="button" class="row-action" data-action="remove-budget-subtopic" data-category="' + cat.id + '" data-subtopic="' + sub.id + '" title="Remove subtopic">&times;</button>' +
         '</div>';
+        if (open) html += expensePanelHTML(cat, sub);
       });
       html += '</div>';
     }
     html += '</div>';
   });
   html += '</div>';
-  html += '<div class="pb-grand-total-row">Proposed total for the year <span id="pb-grand-total">' + fmtMoney(proposedBudgetGrandTotal()) + '</span></div>';
+  html += '<div class="pb-grand-total-row" style="justify-content:space-between;flex-wrap:wrap;"><span style="font-family:var(--font-heading);color:var(--text);">Totals for the year</span><div id="pb-grand-figs" style="color:var(--text);">' + pbGrandHTML() + '</div></div>';
   return html;
 }
 
@@ -2908,7 +3109,13 @@ function sourceReportData(source){
   var includeAllocations = fy === null || fy === proposedBudgetYear();
   (includeAllocations ? ((state.proposedBudget && state.proposedBudget.categories) || []) : []).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
-      if (sameSource(sub.fundingSource, source)) allocations.push({ category: cat.name || "", subtopic: sub.name || "", amount: Number(sub.amount) || 0 });
+      if (sameSource(sub.fundingSource, source)){
+        allocations.push({ category: cat.name || "", subtopic: sub.name || "", amount: Number(sub.amount) || 0 });
+        // Expenses recorded on the Proposed Budget count as spending from the subtopic's source.
+        (sub.expenses || []).forEach(function(x){
+          spending.push({ area: "Proposed Budget: " + (cat.name || "Uncategorized"), event: x.description || "", eventDate: x.date || "", general: sub.name || "", company: x.vendor || "", cfoap: "", orderDate: x.date || "", amount: Number(x.amount) || 0 });
+        });
+      }
     });
   });
   sortedEvents().filter(eventInBudgetYear).forEach(function(ev){
@@ -3008,7 +3215,7 @@ function sourceReportHTML(){
     if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Proposed Budget subtopics and event line items.");
     var sumAwarded = 0, sumPending = 0, sumProgramming = 0, sumAllocated = 0, sumSpent = 0;
     html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Programming</th><th style="text-align:right;">Allocated (Proposed)</th><th style="text-align:right;">Spent (Events)</th><th style="text-align:right;">Remaining</th><th style="text-align:right;" title="Programming minus spent">Programming Remaining</th>' +
+      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Programming</th><th style="text-align:right;">Allocated (Proposed)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Proposed Budget">Spent</th><th style="text-align:right;">Remaining</th><th style="text-align:right;" title="Programming minus spent">Programming Remaining</th>' +
     '</tr></thead><tbody>';
     sources.forEach(function(n){
       var d = sourceReportData(n);
@@ -3042,7 +3249,7 @@ function sourceReportHTML(){
     '<div class="sr-stat"><div class="sr-stat-label">Pending (Potential Funding)</div><div class="sr-stat-value">' + fmtMoney(d.pending) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Programming (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.programming) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Allocated (Proposed Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
-    '<div class="sr-stat"><div class="sr-stat-label">Spent (event line items)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Spent (events + recorded expenses)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '">' + fmtRemaining(d.remaining) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Programming remaining (programming &minus; spent)</div><div class="sr-stat-value' + (d.programmingRemaining < 0 ? ' over' : '') + '">' + fmtMoney(d.programmingRemaining) + '</div></div>' +
   '</div>';
@@ -3064,9 +3271,9 @@ function sourceReportHTML(){
         function(a){ return [esc(a.subtopic)]; }));
 
   html += srCardHTML("spending", "Spending", d.spending.length, d.spent, !d.spending.length
-    ? '<div class="pb-empty-note">No event line items' + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + ' have Funds set to ' + esc(selected) + '.</div>'
+    ? '<div class="pb-empty-note">No event line items' + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + ' or recorded expenses are charged to ' + esc(selected) + '.</div>'
     : srGroupsHTML("spending", d.spending, function(x){ return x.area; },
-        ["Event", "General", "Company", "CFOAP", "Order Date"],
+        ["Event / Expense", "Item / Subtopic", "Company / Vendor", "CFOAP", "Order Date"],
         function(x){ return [esc(x.event), esc(x.general), esc(x.company), esc(x.cfoap), esc(x.orderDate)]; }));
   return html;
 }
@@ -3076,7 +3283,7 @@ function exportSourceReportCSV(){
   var rows, filename;
   if (!selected){
     rows = [["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], [],
-      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Programming", "Allocated (Proposed)", "Spent (Events)", "Remaining", "Programming Remaining"]];
+      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Programming", "Allocated (Proposed)", "Spent (Events + Expenses)", "Remaining", "Programming Remaining"]];
     fundingSources().forEach(function(n){
       var d = sourceReportData(n);
       rows.push([n, d.awarded.toFixed(2), d.pending.toFixed(2), d.programming.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2), d.programmingRemaining.toFixed(2)]);
@@ -3089,7 +3296,7 @@ function exportSourceReportCSV(){
     d.funds.forEach(function(f){ rows.push([f.status, f.name, f.applicationDate, f.cfoap, f.startDate, f.endDate, f.notes, f.amount.toFixed(2), f.programming.toFixed(2)]); });
     rows.push([], ["ALLOCATIONS"], ["Category", "Subtopic", "Amount"]);
     d.allocations.forEach(function(a){ rows.push([a.category, a.subtopic, a.amount.toFixed(2)]); });
-    rows.push([], ["SPENDING"], ["Event", "Event Date", "General", "Company", "CFOAP", "Order Date", "Total Cost"]);
+    rows.push([], ["SPENDING"], ["Event / Expense", "Date", "Item / Subtopic", "Company / Vendor", "CFOAP", "Order Date", "Total Cost"]);
     d.spending.forEach(function(x){ rows.push([x.event, x.eventDate, x.general, x.company, x.cfoap, x.orderDate, x.amount.toFixed(2)]); });
     filename = "funding-source-" + selected.replace(/[^a-z0-9]+/gi, "-").toLowerCase() + "-" + (selectedBudgetYear() === null ? "all-years" : fiscalYearLabel(selectedBudgetYear()).replace("\u2013", "-")) + ".csv";
   }
@@ -3904,7 +4111,8 @@ var ACTIONS = {
     var id = t.getAttribute("data-category");
     var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === id; });
     if (!cat) return;
-    confirmModal('Delete "' + (cat.name || "this category") + '" and all its subtopics? This can\'t be undone.', function(){
+    var catExpenses = (cat.subtopics || []).reduce(function(t2, sub){ return t2 + (sub.expenses || []).length; }, 0);
+    confirmModal('Delete "' + (cat.name || "this category") + '" and all its subtopics' + (catExpenses ? ', including ' + catExpenses + ' recorded expense' + (catExpenses === 1 ? '' : 's') + ' (' + fmtMoney(categorySpent(cat)) + ')' : '') + '? This can\'t be undone.', function(){
       state.proposedBudget.categories = state.proposedBudget.categories.filter(function(c){ return c.id !== id; });
       saveState(); render();
     }, { title: "Delete category?" });
@@ -3914,6 +4122,38 @@ var ACTIONS = {
     if (!cat) return;
     cat.collapsed = !cat.collapsed;
     saveState(); render();
+  },
+  "toggle-expenses": function(t){
+    var id = t.getAttribute("data-subtopic");
+    ui.pbExpensesOpen = ui.pbExpensesOpen || {};
+    ui.pbExpensesOpen[id] = !ui.pbExpensesOpen[id];
+    render();
+  },
+  "add-expense": function(t){
+    var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
+    var sub = cat ? (cat.subtopics||[]).find(function(x){ return x.id === t.getAttribute("data-subtopic"); }) : null;
+    if (!sub) return;
+    var expense = { id: uid(), date: todayISO(), description: "", vendor: "", amount: 0 };
+    subtopicExpenses(sub).push(expense);
+    ui.pbExpensesOpen = ui.pbExpensesOpen || {};
+    ui.pbExpensesOpen[sub.id] = true;
+    saveState(); render();
+    setTimeout(function(){
+      var el = document.querySelector('[data-expense-field="description"][data-expense="' + expense.id + '"]');
+      if (el) el.focus();
+    }, 30);
+  },
+  "remove-expense": function(t){
+    var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
+    var sub = cat ? (cat.subtopics||[]).find(function(x){ return x.id === t.getAttribute("data-subtopic"); }) : null;
+    if (!sub) return;
+    var id = t.getAttribute("data-expense");
+    var x = subtopicExpenses(sub).find(function(e){ return e.id === id; });
+    if (!x) return;
+    confirmModal('Remove this ' + fmtMoney(x.amount) + ' expense' + (x.description ? ' ("' + x.description + '")' : '') + '?', function(){
+      sub.expenses = subtopicExpenses(sub).filter(function(e){ return e.id !== id; });
+      saveState(); render();
+    }, { title: "Remove expense?" });
   },
   "add-budget-subtopic": function(t){
     var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
@@ -3984,8 +4224,15 @@ var ACTIONS = {
   "remove-budget-subtopic": function(t){
     var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
     if (!cat) return;
-    cat.subtopics = (cat.subtopics||[]).filter(function(s){ return s.id !== t.getAttribute("data-subtopic"); });
-    saveState(); render();
+    var subId = t.getAttribute("data-subtopic");
+    var sub = (cat.subtopics||[]).find(function(s){ return s.id === subId; });
+    function removeIt(){
+      cat.subtopics = (cat.subtopics||[]).filter(function(s){ return s.id !== subId; });
+      saveState(); render();
+    }
+    var n = sub ? (sub.expenses || []).length : 0;
+    if (!n) return removeIt();
+    confirmModal('Remove "' + (sub.name || "this subtopic") + '" and its ' + n + ' recorded expense' + (n === 1 ? '' : 's') + ' (' + fmtMoney(subtopicSpent(sub)) + ')? This can\'t be undone.', removeIt, { title: "Remove subtopic?" });
   }
 };
 
@@ -4105,6 +4352,16 @@ document.addEventListener("input", function(e){
       }
     }
     saveState();
+  } else if (t.matches("[data-expense-field]")){
+    var exCat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
+    var exSub = exCat ? (exCat.subtopics||[]).find(function(x){ return x.id === t.getAttribute("data-subtopic"); }) : null;
+    var expense = exSub ? subtopicExpenses(exSub).find(function(x){ return x.id === t.getAttribute("data-expense"); }) : null;
+    if (expense){
+      var exField = t.getAttribute("data-expense-field");
+      expense[exField] = exField === "amount" ? (parseFloat(t.value) || 0) : t.value;
+      if (exField === "amount") refreshPbFigures();
+    }
+    saveState();
   } else if (t.matches("[data-proposed-field]")){
     var pbCat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
     if (pbCat){
@@ -4114,12 +4371,7 @@ document.addEventListener("input", function(e){
         var pbSub = (pbCat.subtopics||[]).find(function(s){ return s.id === subId; });
         if (pbSub){
           pbSub[field] = field === "amount" ? (parseFloat(t.value) || 0) : t.value;
-          if (field === "amount"){
-            var catTotalEl = document.querySelector('[data-category-total="' + pbCat.id + '"]');
-            if (catTotalEl) catTotalEl.textContent = fmtMoney(proposedCategoryTotal(pbCat));
-            var grandEl = document.getElementById("pb-grand-total");
-            if (grandEl) grandEl.textContent = fmtMoney(proposedBudgetGrandTotal());
-          }
+          if (field === "amount") refreshPbFigures();
         }
       } else {
         pbCat[field] = t.value;
