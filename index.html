@@ -362,6 +362,8 @@ input.money-input{font-family:var(--font-mono);text-align:right;}
 .pb-cat-figs b.over{color:#FCA5A5;}
 .pb-expenses{margin:2px 0 8px 0;padding:10px 12px;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;}
 .pb-expenses table.data-table input{min-width:70px;}
+.pb-expenses table.data-table select{min-width:170px;}
+.pb-expenses table.data-table select.unset{color:var(--text-faint);}
 .pb-expenses-footer{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12.5px;color:var(--text-muted);}
 .bva-legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--text-muted);margin-bottom:8px;}
 .bva-legend span{display:inline-flex;align-items:center;gap:6px;}
@@ -2477,7 +2479,7 @@ function budgetViewHTML(){
   '</div>';
   html += '<div class="tabs">' +
     '<button class="' + (ui.budgetTab==="overview"?"active":"") + '" data-action="budget-tab" data-tab="overview">Overview</button>' +
-    '<button class="' + (ui.budgetTab==="proposed"?"active":"") + '" data-action="budget-tab" data-tab="proposed">Proposed Budget</button>' +
+    '<button class="' + (ui.budgetTab==="proposed"?"active":"") + '" data-action="budget-tab" data-tab="proposed">Budget</button>' +
     '<button class="' + (ui.budgetTab==="funding"?"active":"") + '" data-action="budget-tab" data-tab="funding">Funding</button>' +
     '<button class="' + (ui.budgetTab==="sources"?"active":"") + '" data-action="budget-tab" data-tab="sources">Source Report</button>' +
     '<button class="' + (ui.budgetTab==="charts"?"active":"") + '" data-action="budget-tab" data-tab="charts">Charts</button>' +
@@ -2692,8 +2694,8 @@ var BVA_SPENT = "#13294B", BVA_TRACK = "#E2E8F0", BVA_OVER = "#DC2626";
 function budgetVsSpentHTML(){
   var cats = ((state.proposedBudget && state.proposedBudget.categories) || []);
   var fy = proposedBudgetYear();
-  var html = '<h3 style="margin:0 0 10px;font-family:var(--font-heading);font-size:16px;color:var(--blue-800);">Proposed budget vs. spent &mdash; ' + fiscalYearLabel(fy) + '</h3>';
-  if (!cats.length) return html + emptyState("No proposed budget yet.", "Add categories on the Proposed Budget tab to compare spending against them.");
+  var html = '<h3 style="margin:0 0 10px;font-family:var(--font-heading);font-size:16px;color:var(--blue-800);">Budget vs. spent &mdash; ' + fiscalYearLabel(fy) + '</h3>';
+  if (!cats.length) return html + emptyState("No budget yet.", "Add categories on the Budget tab to compare spending against them.");
   var proposed = proposedBudgetGrandTotal(), spent = proposedBudgetSpent(), left = proposed - spent;
   var pct = proposed > 0 ? Math.round(spent / proposed * 100) : null;
   html += '<div class="sr-stats">' +
@@ -2758,7 +2760,7 @@ function cumulativeSpendSVG(fy, budget){
       });
     });
   });
-  if (!any) return '<div class="pb-empty-note">No expenses recorded yet. Use <b>Expenses</b> on a Proposed Budget subtopic to add them.</div>';
+  if (!any) return '<div class="pb-empty-note">No expenses recorded yet. Use <b>Expenses</b> on a Budget subtopic to add them.</div>';
   // Plot up to the current month for this year (whole year for a past year).
   var todayKey = todayISO().slice(0, 7), lastIdx = 11;
   if (todayKey >= months[0].key && todayKey <= months[11].key) lastIdx = months.findIndex(function(mo){ return mo.key === todayKey; });
@@ -2773,7 +2775,7 @@ function cumulativeSpendSVG(fy, budget){
   var maxV = step * 4;
   var x = function(i){ return padL + (cw * i / 11); };
   var y = function(v){ return padT + ch - (v / maxV * ch); };
-  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Cumulative spending by month compared with the total proposed budget" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Cumulative spending by month compared with the total budget" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
   for (var g = 0; g <= 4; g++){
     var gv = maxV * g / 4, gy = y(gv);
     svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (padL + cw) + '" y2="' + gy + '" stroke="#EEF2F6" stroke-width="1"/>';
@@ -2923,13 +2925,14 @@ function expensePanelHTML(cat, sub){
   if (!expenses.length){
     html += '<div class="pb-empty-note">No expenses recorded for ' + esc(sub.name || "this subtopic") + ' yet.</div>';
   } else {
-    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th>Amount</th><th></th></tr></thead><tbody>';
+    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th title="Which Current Funding account paid for this">Fund</th><th>Amount</th><th></th></tr></thead><tbody>';
     expenses.forEach(function(x){
       var b = a + ' data-expense="' + x.id + '"';
       html += '<tr>' +
         '<td><input type="date" value="' + attr(x.date || "") + '" data-expense-field="date"' + b + '></td>' +
         '<td><input type="text" placeholder="What was bought" value="' + attr(x.description || "") + '" data-expense-field="description"' + b + ' style="min-width:200px;"></td>' +
         '<td><input type="text" placeholder="Vendor" value="' + attr(x.vendor || "") + '" data-expense-field="vendor"' + b + '></td>' +
+        '<td>' + expenseFundSelectHTML(x.fundId || "", 'aria-label="Fund" data-expense-field="fundId"' + b) + '</td>' +
         '<td>' + moneyInputHTML(x.amount, 'aria-label="Amount" data-expense-field="amount"' + b) + '</td>' +
         '<td style="width:1%;"><button type="button" class="row-action" data-action="remove-expense"' + b + ' title="Remove expense">&times;</button></td>' +
       '</tr>';
@@ -2937,7 +2940,7 @@ function expensePanelHTML(cat, sub){
     html += '</tbody></table></div>';
   }
   html += '<div class="pb-expenses-footer"><button type="button" class="btn btn-sm btn-primary" data-action="add-expense"' + a + '>+ Add expense</button>' +
-    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount.</span></div>';
+    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount, and from the chosen fund&rsquo;s balance on the Funding tab.</span></div>';
   return html + '</div>';
 }
 
@@ -2955,7 +2958,7 @@ function proposedBudgetHTML(){
     '<button class="btn btn-primary btn-sm" data-action="add-budget-category">+ Add category</button>' +
   '</div>';
   if (!categories.length){
-    return html + emptyState("No proposed budget yet.", "Add a category to start planning next year's budget.");
+    return html + emptyState("No budget yet.", "Add a category to start planning the year's budget.");
   }
   html += '<div class="pb-list">';
   categories.forEach(function(cat){
@@ -3020,6 +3023,53 @@ function fundOtherCellHTML(f){
   return '<span' + (other < 0 ? ' style="color:#DC2626;" title="Programming is more than the fund amount"' : '') + '>' + fmtMoney(other) + '</span>';
 }
 
+/* ---- Budget-page expenses charged to a fund (Overview event spending is not counted) ---- */
+function fundById(id){
+  if (!id) return null;
+  var f = null;
+  FUNDING_SECTIONS.forEach(function(pair){ f = f || fundingList(pair[0]).find(function(x){ return x.id === id; }) || null; });
+  return f;
+}
+function isCurrentFund(id){ return !!fundingList("current").find(function(x){ return x.id === id; }); }
+function fundExpenses(fundId){
+  var rows = [];
+  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){
+      (sub.expenses || []).forEach(function(x){
+        if (x.fundId === fundId) rows.push({ date: x.date || "", description: x.description || "", vendor: x.vendor || "", category: cat.name || "", subtopic: sub.name || "", amount: Number(x.amount) || 0 });
+      });
+    });
+  });
+  return rows.sort(function(a, b){ return a.date.localeCompare(b.date); });
+}
+function fundSpent(fundId){ return fundExpenses(fundId).reduce(function(t, x){ return t + x.amount; }, 0); }
+function fundBalance(f){ return (Number(f.amount) || 0) - fundSpent(f.id); }
+function fundBalanceCellHTML(f){
+  var b = fundBalance(f);
+  return '<span' + (b < 0 ? ' style="color:#DC2626;" title="More has been spent than this fund holds"' : '') + '>' + fmtMoney(b) + '</span>';
+}
+function currentFundsSpentTotal(){ return fundingList("current").reduce(function(t, f){ return t + fundSpent(f.id); }, 0); }
+// Dropdown of Current Funding accounts for an expense. A fund that is no longer current stays listed so it isn't silently dropped.
+function expenseFundSelectHTML(value, attrs){
+  var funds = fundingList("current").slice();
+  var opts = '<option value="">&mdash; No fund &mdash;</option>' + funds.map(function(f){
+    var label = (f.name || "Untitled fund") + (f.source ? " (" + f.source + ")" : "");
+    return '<option value="' + attr(f.id) + '"' + (f.id === value ? ' selected' : '') + '>' + esc(label) + '</option>';
+  }).join("");
+  if (value && !isCurrentFund(value)){
+    var old = fundById(value);
+    opts += '<option value="' + attr(value) + '" selected>' + esc(old ? (old.name || "Untitled fund") + " (not current)" : "Removed fund") + '</option>';
+  }
+  return '<select ' + attrs + (value ? '' : ' class="unset"') + '>' + opts + '</select>';
+}
+// A sensible fund for a new expense: the subtopic's last-used fund, else the one current fund from its funding source.
+function defaultFundForSubtopic(sub){
+  var withFund = (sub.expenses || []).filter(function(x){ return x.fundId && isCurrentFund(x.fundId); });
+  if (withFund.length) return withFund[withFund.length - 1].fundId;
+  var matches = sub.fundingSource ? fundingList("current").filter(function(f){ return sameSource(f.source, sub.fundingSource); }) : [];
+  return matches.length === 1 ? matches[0].id : "";
+}
+
 function fundingHTML(){
   var html = '';
   FUNDING_SECTIONS.forEach(function(pair){
@@ -3031,10 +3081,13 @@ function fundingHTML(){
         '<button class="btn btn-primary btn-sm" data-action="add-fund" data-section="' + section + '">+ Add fund</button>' +
       '</div>' +
       '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Part of this fund set aside for programming">Programming</th><th title="Amount minus Programming">Other</th><th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
+        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Part of this fund set aside for programming">Programming</th><th title="Amount minus Programming">Other</th>' +
+        (section === "current" ? '<th title="Expenses charged to this fund on the Budget page">Spent</th><th title="Amount minus Spent">Balance</th>' : '') +
+        '<th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
       '</tr></thead><tbody>';
+    var cols = section === "current" ? 13 : 11;
     if (!funds.length){
-      html += '<tr><td colspan="11" style="color:var(--text-faint);font-size:12.5px;padding:12px;">No ' + pair[1].toLowerCase() + ' yet.</td></tr>';
+      html += '<tr><td colspan="' + cols + '" style="color:var(--text-faint);font-size:12.5px;padding:12px;">No ' + pair[1].toLowerCase() + ' yet.</td></tr>';
     }
     funds.forEach(function(fund){
       var a = '" data-section="' + section + '" data-fund="' + fund.id + '"';
@@ -3046,6 +3099,11 @@ function fundingHTML(){
         '<td><input type="number" step="0.01" value="' + (fund.amount||0) + '" data-fund-field="amount' + a + '></td>' +
         '<td><input type="number" step="0.01" min="0" value="' + (fund.programming||0) + '" data-fund-field="programming' + a + '></td>' +
         '<td class="sr-money" id="fund-other-' + fund.id + '" style="white-space:nowrap;">' + fundOtherCellHTML(fund) + '</td>' +
+        (section === "current" ? (function(){
+          var n = fundExpenses(fund.id).length, open = !!(ui.fundExpensesOpen && ui.fundExpensesOpen[fund.id]);
+          return '<td style="white-space:nowrap;"><button type="button" class="btn btn-sm" data-action="toggle-fund-expenses" data-fund="' + fund.id + '" title="Show or hide the expenses charged to this fund">' + (open ? "&#9662; " : "&#9656; ") + '<span style="font-family:var(--font-mono);">' + fmtMoney(fundSpent(fund.id)) + '</span> <span style="color:var(--text-muted);">(' + n + ')</span></button></td>' +
+            '<td class="sr-money" id="fund-balance-' + fund.id + '" style="white-space:nowrap;font-weight:700;">' + fundBalanceCellHTML(fund) + '</td>';
+        })() : '') +
         '<td><input type="date" value="' + attr(fund.startDate||"") + '" data-fund-field="startDate' + a + '></td>' +
         '<td><input type="date" value="' + attr(fund.endDate||"") + '" data-fund-field="endDate' + a + '></td>' +
         '<td><input type="text" placeholder="Notes" value="' + attr(fund.notes||"") + '" data-fund-field="notes' + a + ' style="min-width:200px;"></td>' +
@@ -3054,11 +3112,22 @@ function fundingHTML(){
           '<button class="row-action" data-action="remove-fund' + a + ' title="Remove fund">&times;</button>' +
         '</td>' +
       '</tr>';
+      if (section === "current" && ui.fundExpensesOpen && ui.fundExpensesOpen[fund.id]){
+        var fx = fundExpenses(fund.id);
+        html += '<tr><td colspan="' + cols + '" style="background:#F8FAFC;padding:10px 14px;">' + (!fx.length
+          ? '<div class="pb-empty-note">No expenses are charged to ' + esc(fund.name || "this fund") + ' yet. Pick it in the Fund column of an expense on the Budget tab.</div>'
+          : '<table class="data-table" style="width:auto;min-width:560px;"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th>Budget line</th><th style="text-align:right;">Amount</th></tr></thead><tbody>' +
+            fx.map(function(x){ return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.description) + '</td><td>' + esc(x.vendor) + '</td><td>' + esc(x.category) + (x.subtopic ? ' &rsaquo; ' + esc(x.subtopic) : '') + '</td><td class="sr-money">' + fmtMoney(x.amount) + '</td></tr>'; }).join("") +
+            '</tbody></table>') +
+        '</td></tr>';
+      }
     });
     html += '</tbody><tfoot>' +
       '<tr><td colspan="4">Total</td><td id="funding-total-' + section + '">' + fmtMoney(fundingTotal(section)) + '</td>' +
         '<td id="funding-prog-total-' + section + '">' + fmtMoney(fundingTotal(section, "programming")) + '</td>' +
-        '<td id="funding-other-total-' + section + '">' + fmtMoney(fundingTotal(section) - fundingTotal(section, "programming")) + '</td><td colspan="4"></td></tr>' +
+        '<td id="funding-other-total-' + section + '">' + fmtMoney(fundingTotal(section) - fundingTotal(section, "programming")) + '</td>' +
+        (section === "current" ? '<td>' + fmtMoney(currentFundsSpentTotal()) + '</td><td id="funding-balance-total"' + (fundingTotal("current") - currentFundsSpentTotal() < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(fundingTotal("current") - currentFundsSpentTotal()) + '</td>' : '') +
+        '<td colspan="4"></td></tr>' +
       '</tfoot></table></div></div>';
   });
   return html;
@@ -3134,11 +3203,13 @@ function sourceReportData(source){
     (cat.subtopics || []).forEach(function(sub){
       if (sameSource(sub.fundingSource, source)){
         allocations.push({ category: cat.name || "", subtopic: sub.name || "", amount: Number(sub.amount) || 0 });
-        // Expenses recorded on the Proposed Budget count as spending from the subtopic's source.
-        (sub.expenses || []).forEach(function(x){
-          spending.push({ area: "Proposed Budget: " + (cat.name || "Uncategorized"), event: x.description || "", eventDate: x.date || "", general: sub.name || "", company: x.vendor || "", cfoap: "", orderDate: x.date || "", amount: Number(x.amount) || 0 });
-        });
       }
+      // Budget-page expenses count as spending from their fund's source (or the subtopic's, with no fund).
+      (sub.expenses || []).forEach(function(x){
+        var fund = fundById(x.fundId);
+        if (!sameSource(fund && fund.source ? fund.source : sub.fundingSource, source)) return;
+        spending.push({ area: "Budget: " + (cat.name || "Uncategorized"), event: x.description || "", eventDate: x.date || "", general: sub.name || "", company: x.vendor || "", cfoap: fund ? (fund.cfoap || "") : "", orderDate: x.date || "", amount: Number(x.amount) || 0 });
+      });
     });
   });
   sortedEvents().filter(eventInBudgetYear).forEach(function(ev){
@@ -3235,10 +3306,10 @@ function sourceReportHTML(){
   '</div>';
 
   if (!selected){
-    if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Proposed Budget subtopics and event line items.");
+    if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Budget subtopics and event line items.");
     var sumAwarded = 0, sumPending = 0, sumProgramming = 0, sumAllocated = 0, sumSpent = 0;
     html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Programming</th><th style="text-align:right;">Allocated (Proposed)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Proposed Budget">Spent</th><th style="text-align:right;">Remaining</th><th style="text-align:right;" title="Programming minus spent">Programming Remaining</th>' +
+      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Pending (Potential)</th><th style="text-align:right;">Programming</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th><th style="text-align:right;" title="Programming minus spent">Programming Remaining</th>' +
     '</tr></thead><tbody>';
     sources.forEach(function(n){
       var d = sourceReportData(n);
@@ -3271,7 +3342,7 @@ function sourceReportHTML(){
     '<div class="sr-stat"><div class="sr-stat-label">Awarded (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.awarded) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Pending (Potential Funding)</div><div class="sr-stat-value">' + fmtMoney(d.pending) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Programming (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.programming) + '</div></div>' +
-    '<div class="sr-stat"><div class="sr-stat-label">Allocated (Proposed Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Allocated (Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Spent (events + recorded expenses)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '">' + fmtRemaining(d.remaining) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Programming remaining (programming &minus; spent)</div><div class="sr-stat-value' + (d.programmingRemaining < 0 ? ' over' : '') + '">' + fmtMoney(d.programmingRemaining) + '</div></div>' +
@@ -3287,8 +3358,8 @@ function sourceReportHTML(){
 
   html += srCardHTML("allocations", "Allocations", d.allocations.length, d.allocated, !d.allocations.length
     ? '<div class="pb-empty-note">' + (fyNow !== null && fyNow !== proposedBudgetYear()
-        ? 'The Proposed Budget is set to ' + fiscalYearLabel(proposedBudgetYear()) + ', so it has no allocations for ' + fiscalYearLabel(fyNow) + '.'
-        : 'No Proposed Budget subtopics use ' + esc(selected) + ' yet.') + '</div>'
+        ? 'The Budget is set to ' + fiscalYearLabel(proposedBudgetYear()) + ', so it has no allocations for ' + fiscalYearLabel(fyNow) + '.'
+        : 'No Budget subtopics use ' + esc(selected) + ' yet.') + '</div>'
     : srGroupsHTML("allocations", d.allocations, function(a){ return a.category || "Uncategorized"; },
         ["Subtopic"],
         function(a){ return [esc(a.subtopic)]; }));
@@ -3306,7 +3377,7 @@ function exportSourceReportCSV(){
   var rows, filename;
   if (!selected){
     rows = [["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], [],
-      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Programming", "Allocated (Proposed)", "Spent (Events + Expenses)", "Remaining", "Programming Remaining"]];
+      ["Funding Source", "Awarded (Current)", "Pending (Potential)", "Programming", "Allocated (Budget)", "Spent (Events + Expenses)", "Remaining", "Programming Remaining"]];
     fundingSources().forEach(function(n){
       var d = sourceReportData(n);
       rows.push([n, d.awarded.toFixed(2), d.pending.toFixed(2), d.programming.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2), d.programmingRemaining.toFixed(2)]);
@@ -4156,7 +4227,7 @@ var ACTIONS = {
     var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
     var sub = cat ? (cat.subtopics||[]).find(function(x){ return x.id === t.getAttribute("data-subtopic"); }) : null;
     if (!sub) return;
-    var expense = { id: uid(), date: todayISO(), description: "", vendor: "", amount: 0 };
+    var expense = { id: uid(), date: todayISO(), description: "", vendor: "", fundId: defaultFundForSubtopic(sub), amount: 0 };
     subtopicExpenses(sub).push(expense);
     ui.pbExpensesOpen = ui.pbExpensesOpen || {};
     ui.pbExpensesOpen[sub.id] = true;
@@ -4190,6 +4261,12 @@ var ACTIONS = {
       var el = document.querySelector('[data-proposed-field="name"][data-subtopic="' + sub.id + '"]');
       if (el) el.focus();
     }, 30);
+  },
+  "toggle-fund-expenses": function(t){
+    var id = t.getAttribute("data-fund");
+    ui.fundExpensesOpen = ui.fundExpensesOpen || {};
+    ui.fundExpensesOpen[id] = !ui.fundExpensesOpen[id];
+    render();
   },
   "add-fund": function(t){
     var fund = { id: uid(), name: "", source: "", applicationDate: "", cfoap: "", amount: 0, programming: 0, startDate: "", endDate: "", notes: "" };
@@ -4239,7 +4316,8 @@ var ACTIONS = {
     var section = t.getAttribute("data-section"), id = t.getAttribute("data-fund");
     var fund = fundingList(section).find(function(f){ return f.id === id; });
     if (!fund) return;
-    confirmModal('Delete "' + (fund.name || "this fund") + '"? This can\'t be undone.', function(){
+    var charged = fundExpenses(id).length;
+    confirmModal('Delete "' + (fund.name || "this fund") + '"?' + (charged ? ' ' + charged + ' expense' + (charged === 1 ? ' on the Budget tab is' : 's on the Budget tab are') + ' charged to it; they stay on the Budget tab but will show "Removed fund".' : '') + ' This can\'t be undone.', function(){
       state.funding[section] = fundingList(section).filter(function(f){ return f.id !== id; });
       saveState(); render();
     }, { title: "Delete fund?" });
@@ -4372,6 +4450,10 @@ document.addEventListener("input", function(e){
         if (otherTotalEl) otherTotalEl.textContent = fmtMoney(fundingTotal(fundSection) - fundingTotal(fundSection, "programming"));
         var otherCellEl = document.getElementById("fund-other-" + fund.id);
         if (otherCellEl) otherCellEl.innerHTML = fundOtherCellHTML(fund);
+        var balCellEl = document.getElementById("fund-balance-" + fund.id);
+        if (balCellEl) balCellEl.innerHTML = fundBalanceCellHTML(fund);
+        var balTotalEl = document.getElementById("funding-balance-total");
+        if (balTotalEl){ var bt = fundingTotal("current") - currentFundsSpentTotal(); balTotalEl.textContent = fmtMoney(bt); balTotalEl.style.color = bt < 0 ? "#DC2626" : ""; }
       }
     }
     saveState();
@@ -4383,6 +4465,7 @@ document.addEventListener("input", function(e){
       var exField = t.getAttribute("data-expense-field");
       expense[exField] = exField === "amount" ? parseMoney(t.value) : t.value;
       if (exField === "amount") refreshPbFigures();
+      if (exField === "fundId") t.classList.toggle("unset", !t.value);
     }
     saveState();
   } else if (t.matches("[data-proposed-field]")){
