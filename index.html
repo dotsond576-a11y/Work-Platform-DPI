@@ -358,6 +358,8 @@ td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-year-locked{display:inline-block;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;font-weight:600;font-size:13px;}
 table.sr-summary{table-layout:fixed;width:100%;}
 table.sr-summary th:first-child{width:22%;}
+/* Allocated (2nd column) is the plan, not money: shade it light grey. */
+table.sr-summary tbody td:nth-child(2), table.sr-summary tfoot td:nth-child(2){background:#F1F5F9;}
 table.sr-summary input[type=number]{width:100%;max-width:150px;box-sizing:border-box;text-align:right;font-family:var(--font-mono);}
 table.sr-summary.sr-has-inputs td:nth-child(4), table.sr-summary.sr-has-inputs td:nth-child(5){text-align:right;}
 .pb-subtopic-row input.money-input{flex:0 0 130px;width:130px;}
