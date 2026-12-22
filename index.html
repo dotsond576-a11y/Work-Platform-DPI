@@ -2416,8 +2416,31 @@ function eventInBudgetYear(ev){
 function fundInBudgetYear(f){
   var fy = selectedBudgetYear();
   if (fy === null) return true;
+  var y = fundSchoolYear(f);
+  return y === null ? true : y === fy;
+}
+// The school year a fund counts in: from its dates; an undated fund counts in the
+// earliest year its source has spending (so its money is there when it's spent).
+// null when neither is known, and the fund then shows in every year.
+function fundSchoolYear(f){
   var date = f.startDate || f.applicationDate || f.endDate || "";
-  return date ? fiscalYearOf(date) === fy : true;
+  if (date) return fiscalYearOf(date);
+  return f.source ? sourceFirstSpendingYear(f.source) : null;
+}
+function sourceFirstSpendingYear(source){
+  var first = null;
+  function see(dateStr){ var y = fiscalYearOf(dateStr); if (y !== null && (first === null || y < first)) first = y; }
+  (state.events || []).forEach(function(ev){
+    if ((ev.budgetItems || []).some(function(it){ return sameSource(it.funds, source); })) see(ev.date);
+  });
+  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){
+      var fund = (sub.fundId && typeof fundById === "function") ? fundById(sub.fundId) : null;
+      if (!sameSource(fund && fund.source ? fund.source : sub.fundingSource, source)) return;
+      (sub.expenses || []).forEach(function(x){ if (Number(x.amount)) see(x.date); });
+    });
+  });
+  return first;
 }
 function proposedBudgetYear(){
   var fy = state.proposedBudget && state.proposedBudget.fiscalYear;
@@ -3253,8 +3276,8 @@ function sourceReportData(source, forCarry){
   var funds = [];
   FUNDING_SECTIONS.forEach(function(pair){
     fundingList(pair[0]).forEach(function(f){
-      // Undated funds show in every year; leave them out of carry-over sums so they aren't counted repeatedly.
-      if (forCarry && !(f.startDate || f.applicationDate || f.endDate)) return;
+      // Funds with no school year show in every year; leave them out of carry-over sums so they aren't counted repeatedly.
+      if (forCarry && fundSchoolYear(f) === null) return;
       if (sameSource(f.source, source) && fundInBudgetYear(f)) funds.push({ status: pair[0] === "current" ? "Current" : "Potential", name: f.name || "", applicationDate: f.applicationDate || "", cfoap: f.cfoap || "", amount: Number(f.amount) || 0, programming: Number(f.programming) || 0, startDate: f.startDate || "", endDate: f.endDate || "", notes: f.notes || "" });
     });
   });
@@ -3264,26 +3287,29 @@ function sourceReportData(source, forCarry){
   var programming = funds.reduce(function(t, f){ return t + (f.status === "Current" ? f.programming : 0); }, 0);
   var allocated = allocations.reduce(function(t, a){ return t + a.amount; }, 0);
   var spent = spending.reduce(function(t, x){ return t + x.amount; }, 0);
-  var carried = forCarry ? 0 : sourceCarriedOver(source, fy);
-  return { funds: funds, allocations: allocations, spending: spending, carried: carried, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+  var carry = forCarry ? { total: 0, years: [] } : sourceCarriedOver(source, fy);
+  var carried = carry.total;
+  return { funds: funds, allocations: allocations, spending: spending, carried: carried, carryYears: carry.years, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
 }
 
 // Unspent money from earlier school years rolls into the year being viewed:
 // for each earlier year, awarded (Current Funding starting that year) minus
 // spent that year. An overspent year carries a negative amount.
 function sourceCarriedOver(source, fy){
-  if (fy === null) return 0;
-  var years = budgetYearOptions().filter(function(y){ return y < fy; });
-  if (!years.length) return 0;
-  var saved = ui.budgetYear, total = 0;
+  var out = { total: 0, years: [] };
+  if (fy === null) return out;
+  var years = budgetYearOptions().filter(function(y){ return y < fy; }).sort(function(a, b){ return a - b; });
+  var saved = ui.budgetYear;
   try {
     years.forEach(function(y){
       ui.budgetYear = String(y);
       var d = sourceReportData(source, true);
-      total += d.awarded - d.spent;
+      if (!d.awarded && !d.spent) return;
+      out.years.push({ year: y, awarded: d.awarded, spent: d.spent, net: d.awarded - d.spent });
+      out.total += d.awarded - d.spent;
     });
   } finally { ui.budgetYear = saved; }
-  return total;
+  return out;
 }
 
 // Remaining is only meaningful against a Proposed Budget for that year.
@@ -3402,6 +3428,19 @@ function sourceReportHTML(){
   '</div>';
 
   var fyNow = selectedBudgetYear();
+
+  if (fyNow !== null){
+    html += srCardHTML("carry", "Carried Over", d.carryYears.length, d.carried, !d.carryYears.length
+      ? '<div class="pb-empty-note">Nothing was awarded to or spent from ' + esc(selected) + ' before ' + fiscalYearLabel(fyNow) + '.</div>'
+      : '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>School year</th><th style="text-align:right;">Awarded</th><th style="text-align:right;">Spent</th><th style="text-align:right;">Carried forward</th></tr></thead><tbody>' +
+          d.carryYears.map(function(r){
+            return '<tr><td><a href="#" data-action="source-report-year" data-year="' + r.year + '" style="color:var(--blue-800);font-weight:600;text-decoration:none;" title="Open this year\'s report">' + fiscalYearLabel(r.year) + '</a></td>' +
+              '<td class="sr-money">' + fmtMoney(r.awarded) + '</td><td class="sr-money">' + fmtMoney(r.spent) + '</td>' +
+              '<td class="sr-money"' + (r.net < 0 ? ' style="color:#DC2626;"' : '') + '>' + (r.net > 0 ? '+' : '') + fmtMoney(r.net) + '</td></tr>';
+          }).join("") +
+        '</tbody><tfoot><tr><td colspan="3">Carried into ' + fiscalYearLabel(fyNow) + '</td><td class="sr-money"' + (d.carried < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(d.carried) + '</td></tr></tfoot></table></div>' +
+        '<div class="pb-empty-note" style="margin-top:6px;">Awarded counts Current Funding funds starting in that year. Click a year to see its funds and spending.</div>');
+  }
 
   html += srCardHTML("funds", "Funds &amp; Grants", d.funds.length, d.awarded + d.pending, !d.funds.length
     ? '<div class="pb-empty-note">No funds on the Funding tab are linked to ' + esc(selected) + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + '. Pick it in the Funding Source column there.</div>'
@@ -4386,6 +4425,7 @@ var ACTIONS = {
     ui.srCollapsed[key] = !ui.srCollapsed[key];
     render();
   },
+  "source-report-year": function(t){ ui.budgetYear = t.getAttribute("data-year"); render(); },
   "open-source-report": function(t){ ui.sourceReportSource = t.getAttribute("data-name"); render(); },
   "export-source-report": function(){ exportSourceReportCSV(); },
   "move-fund-to-current": function(t){
