@@ -3295,10 +3295,16 @@ function sourceReportData(source, forCarry){
 // Unspent money from earlier school years rolls into the year being viewed:
 // for each earlier year, awarded (Current Funding starting that year) minus
 // spent that year. An overspent year carries a negative amount.
+// Carry-over only counts school years from this one on (shared setting). Earlier
+// years' awards and spending never roll forward. Defaults to 2026–27.
+function carryOverStartYear(){
+  return typeof state.carryOverStartYear === "number" ? state.carryOverStartYear : 2026;
+}
 function sourceCarriedOver(source, fy){
   var out = { total: 0, years: [] };
   if (fy === null) return out;
-  var years = budgetYearOptions().filter(function(y){ return y < fy; }).sort(function(a, b){ return a - b; });
+  var start = carryOverStartYear();
+  var years = budgetYearOptions().filter(function(y){ return y >= start && y < fy; }).sort(function(a, b){ return a - b; });
   var saved = ui.budgetYear;
   try {
     years.forEach(function(y){
@@ -3376,6 +3382,12 @@ function sourceReportHTML(){
       sources.map(function(n){ return '<option value="' + attr(n) + '"' + (n === selected ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join("") +
     '</select>' +
     '<div class="grow" style="flex:1;"></div>' +
+    '<label style="font-weight:600;font-size:13px;" for="carry-start-select" title="Only school years from this one on roll forward">Carry over from</label>' +
+    '<select id="carry-start-select">' + (function(){
+      var start = carryOverStartYear(), ys = budgetYearOptions().slice();
+      if (ys.indexOf(start) < 0) ys.push(start);
+      return ys.sort(function(a, b){ return b - a; }).map(function(y){ return '<option value="' + y + '"' + (y === start ? ' selected' : '') + '>' + fiscalYearLabel(y) + ' on</option>'; }).join("");
+    })() + '</select>' +
     '<button class="btn btn-sm" data-action="export-source-report">Download CSV</button>' +
   '</div>';
   html += '<div class="sr-sources">Funding sources:' +
@@ -3431,7 +3443,7 @@ function sourceReportHTML(){
 
   if (fyNow !== null){
     html += srCardHTML("carry", "Carried Over", d.carryYears.length, d.carried, !d.carryYears.length
-      ? '<div class="pb-empty-note">Nothing was awarded to or spent from ' + esc(selected) + ' before ' + fiscalYearLabel(fyNow) + '.</div>'
+      ? '<div class="pb-empty-note">' + (fyNow <= carryOverStartYear() ? 'Carry-over starts with ' + fiscalYearLabel(carryOverStartYear()) + ', so nothing from earlier years rolls into ' + fiscalYearLabel(fyNow) + '.' : 'Nothing was awarded to or spent from ' + esc(selected) + ' between ' + fiscalYearLabel(carryOverStartYear()) + ' and ' + fiscalYearLabel(fyNow) + '.') + '</div>'
       : '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>School year</th><th style="text-align:right;">Awarded</th><th style="text-align:right;">Spent</th><th style="text-align:right;">Carried forward</th></tr></thead><tbody>' +
           d.carryYears.map(function(r){
             return '<tr><td><a href="#" data-action="source-report-year" data-year="' + r.year + '" style="color:var(--blue-800);font-weight:600;text-decoration:none;" title="Open this year\'s report">' + fiscalYearLabel(r.year) + '</a></td>' +
@@ -4629,6 +4641,9 @@ document.addEventListener("change", function(e){
   } else if (t.matches("#proposed-budget-year-select")){
     state.proposedBudget = state.proposedBudget || { categories: [] };
     state.proposedBudget.fiscalYear = parseInt(t.value, 10);
+    saveState(); render();
+  } else if (t.matches("#carry-start-select")){
+    state.carryOverStartYear = parseInt(t.value, 10);
     saveState(); render();
   } else if (t.matches("#source-report-select")){
     ui.sourceReportSource = t.value;
