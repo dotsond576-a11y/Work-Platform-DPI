@@ -357,9 +357,7 @@ td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-subtopic-row{flex-wrap:wrap;}
 .pb-subtopic-row input.money-input{flex:0 0 130px;width:130px;}
 input.money-input{font-family:var(--font-mono);text-align:right;}
-input.sr-carry-input, .data-table input.sr-carry-input{width:130px;padding:4px 8px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;}
-input.sr-carry-input:focus{border-color:var(--blue-800);outline:none;box-shadow:0 0 0 2px rgba(19,41,75,0.15);}
-input.sr-carry-tile{width:100%;font-size:20px;font-weight:700;padding:2px 6px;}
+input.sr-carry-tile{width:100%;font-size:18px;font-weight:700;padding:4px 8px;border:1px solid var(--border);border-radius:6px;}
 .pb-subtopic-row input.pb-notes{flex:1 1 160px;min-width:140px;font-size:12.5px;color:var(--text-muted);}
 .pb-fig{font-family:var(--font-mono);font-size:12px;color:var(--text-muted);white-space:nowrap;min-width:120px;}
 .pb-fig b{color:var(--text);font-weight:700;}
@@ -3385,7 +3383,7 @@ function sourceReportHTML(){
     var sumAwarded = 0, sumAllocated = 0, sumSpent = 0, sumCarried = 0, sumAvailable = 0;
     var showCarry = selectedBudgetYear() !== null;
     html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th>' + (showCarry ? '<th style="text-align:right;" title="Type the amount carried over from earlier years">Carried Over</th>' : '') + '<th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' + (showCarry ? '<th style="text-align:right;" title="Carried over + awarded − spent">Available</th>' : '') + '' +
+      '<th>Funding Source</th>' + (showCarry ? '<th title="Type the amount carried over from earlier years">Carried Over</th>' : '') + '<th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' + (showCarry ? '<th style="text-align:right;" title="Carried over + awarded − spent">Available</th>' : '') + '' +
     '</tr></thead><tbody>';
     sources.forEach(function(n, idx){
       var d = sourceReportData(n);
@@ -3393,7 +3391,7 @@ function sourceReportHTML(){
       sumAwarded += d.awarded; sumAllocated += d.allocated; sumSpent += d.spent;
       html += '<tr>' +
         '<td><a href="#" data-action="open-source-report" data-name="' + attr(n) + '" style="font-weight:600;color:var(--blue-800);text-decoration:none;">' + esc(n) + '</a></td>' +
-        (showCarry ? '<td class="sr-money">' + moneyInputHTML(d.carried, 'class="sr-carry-input" aria-label="Carried over for ' + attr(n) + '" data-carry-source="' + attr(n) + '" data-carry-row="' + idx + '"') + '</td>' : '') +
+        (showCarry ? '<td><input type="number" step="0.01" value="' + (d.carried || 0) + '" aria-label="Carried over for ' + attr(n) + '" data-carry-source="' + attr(n) + '" data-carry-row="' + idx + '"></td>' : '') +
         '<td class="sr-money">' + fmtMoney(d.awarded) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.allocated) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.spent) + '</td>' +
@@ -3402,7 +3400,7 @@ function sourceReportHTML(){
       '</tr>';
     });
     html += '</tbody><tfoot><tr><td>Total</td>' +
-      (showCarry ? '<td class="sr-money" id="sr-carry-total">' + fmtMoney(sumCarried) + '</td>' : '') +
+      (showCarry ? '<td class="sr-money" id="sr-carry-total" style="text-align:left;">' + fmtMoney(sumCarried) + '</td>' : '') +
       '<td class="sr-money">' + fmtMoney(sumAwarded) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumAllocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumSpent) + '</td>' +
@@ -3414,7 +3412,7 @@ function sourceReportHTML(){
 
   var d = sourceReportData(selected);
   html += '<div class="sr-stats">' +
-    (selectedBudgetYear() !== null ? '<div class="sr-stat"><div class="sr-stat-label">Carried over (type amount)</div><div class="sr-stat-value">' + moneyInputHTML(d.carried, 'class="sr-carry-input sr-carry-tile" aria-label="Carried over for ' + attr(selected) + '" data-carry-source="' + attr(selected) + '"') + '</div></div>' : '') +
+    (selectedBudgetYear() !== null ? '<div class="sr-stat"><div class="sr-stat-label">Carried over (type amount)</div><div class="sr-stat-value"><input type="number" step="0.01" class="sr-carry-tile" value="' + (d.carried || 0) + '" aria-label="Carried over for ' + attr(selected) + '" data-carry-source="' + attr(selected) + '">' + '</div></div>' : '') +
     '<div class="sr-stat"><div class="sr-stat-label">Awarded (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.awarded) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Allocated (Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Spent (events + recorded expenses)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
