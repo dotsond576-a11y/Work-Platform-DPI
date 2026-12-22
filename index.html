@@ -3325,6 +3325,14 @@ function sourceReportData(source){
   return { funds: funds, allocations: allocations, spending: spending, carried: carried, salaries: salaries, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
 }
 
+// Allocations and spending that aren't linked to any funding source.
+var UNASSIGNED_SOURCE = "__none__";
+function sourceUnassignedData(){
+  var d = sourceReportData("");
+  d.funds = []; d.awarded = 0;
+  return d;
+}
+
 // Carry-over is typed in by hand on the Source Report: one amount per funding
 // source per school year, stored as state.manualCarryOver[year][source key].
 function carryKey(source){ return String(source || "").trim().toLowerCase(); }
@@ -3404,12 +3412,14 @@ function srGroupsHTML(key, rows, groupOf, headers, cellsOf){
 function sourceReportHTML(){
   var sources = fundingSources();
   var selected = ui.sourceReportSource || "";
-  if (selected && !sources.some(function(n){ return sameSource(n, selected); })) selected = ui.sourceReportSource = "";
+  var isNone = selected === UNASSIGNED_SOURCE;
+  if (selected && !isNone && !sources.some(function(n){ return sameSource(n, selected); })) selected = ui.sourceReportSource = "";
   var html = '<div class="sr-toolbar">' +
     '<label style="font-weight:600;font-size:13px;">Report for</label>' +
     '<select id="source-report-select">' +
       '<option value="">All sources (summary)</option>' +
       sources.map(function(n){ return '<option value="' + attr(n) + '"' + (n === selected ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join("") +
+      '<option value="' + UNASSIGNED_SOURCE + '"' + (isNone ? ' selected' : '') + '>No funding source</option>' +
     '</select>' +
     '<div class="grow" style="flex:1;"></div>' +
     '<button class="btn btn-sm" data-action="export-source-report">Download CSV</button>' +
@@ -3455,20 +3465,40 @@ function sourceReportHTML(){
         (showCarry ? '<td class="sr-money" id="sr-avail-' + idx + '" style="font-weight:700;' + (d.available < 0 ? 'color:#DC2626;' : '') + '">' + fmtMoney(d.available) + '</td>' : '') +
       '</tr>';
     });
+    // Budget subtopics with no Fund and event line items with no Funds belong to no source;
+    // show them so the report still adds up to the Budget and Overview totals.
+    var un = sourceUnassignedData();
+    if (un.allocated || un.spent){
+      html += '<tr class="sr-unassigned" title="Budget subtopics with no Fund, and event line items with no Funds. Pick one to count them toward a source.">' +
+        '<td><a href="#" data-action="open-source-report" data-name="' + attr(UNASSIGNED_SOURCE) + '" style="font-style:italic;color:var(--text-muted);text-decoration:none;">No funding source</a></td>' +
+        '<td class="sr-money">' + fmtMoney(un.allocated) + '</td><td class="sr-money">&mdash;</td>' +
+        (showCarry ? '<td></td><td></td>' : '') +
+        '<td class="sr-money">' + fmtMoney(un.spent) + '</td>' +
+        '<td class="sr-money"' + red(un.remaining) + '>' + fmtRemaining(un.remaining) + '</td>' +
+        (showCarry ? '<td class="sr-money">&mdash;</td>' : '') +
+      '</tr>';
+    }
     html += '</tbody><tfoot><tr><td>Total</td>' +
-      '<td class="sr-money">' + fmtMoney(sums.allocated) + '</td>' +
+      '<td class="sr-money">' + fmtMoney(sums.allocated + un.allocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sums.awarded) + '</td>' +
       (showCarry ? '<td class="sr-money" id="sr-carry-total">' + fmtMoney(sums.carried) + '</td>' : '') +
       (showCarry ? '<td class="sr-money" id="sr-salary-total">' + fmtMoney(sums.salaries) + '</td>' : '') +
-      '<td class="sr-money" id="sr-spent-total">' + fmtMoney(sums.spent) + '</td>' +
-      '<td class="sr-money" id="sr-rem-total"' + (hasBudget ? red(sums.allocated - sums.spent) : '') + '>' + fmtRemaining(hasBudget ? sums.allocated - sums.spent : null) + '</td>' +
+      '<td class="sr-money" id="sr-spent-total">' + fmtMoney(sums.spent + un.spent) + '</td>' +
+      '<td class="sr-money" id="sr-rem-total"' + (hasBudget ? red(sums.allocated + un.allocated - sums.spent - un.spent) : '') + '>' + fmtRemaining(hasBudget ? sums.allocated + un.allocated - sums.spent - un.spent : null) + '</td>' +
       (showCarry ? '<td class="sr-money" id="sr-avail-total"' + red(sums.available) + '>' + fmtMoney(sums.available) + '</td>' : '') +
     '</tr></tfoot></table></div>';
     return html;
   }
 
-  var d = sourceReportData(selected);
+  var d = isNone ? sourceUnassignedData() : sourceReportData(selected);
   var yr = selectedBudgetYear() !== null;
+  if (isNone){
+    html += '<div class="pb-empty-note" style="margin-bottom:12px;">These Budget subtopics have no <b>Fund</b> and these event line items have no <b>Funds</b>, so they don\'t count toward any source. Pick one on the Budget tab or in the event\'s budget to move them.</div>' +
+      '<div class="sr-stats">' +
+        '<div class="sr-stat"><div class="sr-stat-label">Allocated (Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
+        '<div class="sr-stat"><div class="sr-stat-label">Spent (events + expenses)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
+      '</div>';
+  } else {
   var tileBox = function(field, value, label){
     return '<input type="number" step="0.01" class="sr-carry-tile" value="' + (value || 0) + '" aria-label="' + label + ' for ' + attr(selected) + '" data-carry-source="' + attr(selected) + '"' + (field ? ' data-manual-field="' + field + '"' : '') + '>';
   };
@@ -3481,10 +3511,12 @@ function sourceReportHTML(){
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '" id="sr-rem-single">' + fmtRemaining(d.remaining) + '</div></div>' +
     (yr ? '<div class="sr-stat"><div class="sr-stat-label">Available (awarded + carried over &minus; spent)</div><div class="sr-stat-value' + (d.available < 0 ? ' over' : '') + '" id="sr-avail-single">' + fmtMoney(d.available) + '</div></div>' : '') +
   '</div>';
+  }
+  var shownName = isNone ? "any source" : selected;
 
   var fyNow = selectedBudgetYear();
 
-  html += srCardHTML("funds", "Funds &amp; Grants", d.funds.length, d.awarded + d.pending, !d.funds.length
+  if (!isNone) html += srCardHTML("funds", "Funds &amp; Grants", d.funds.length, d.awarded + d.pending, !d.funds.length
     ? '<div class="pb-empty-note">No funds on the Funding tab are linked to ' + esc(selected) + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + '. Pick it in the Funding Source column there.</div>'
     : srGroupsHTML("funds", d.funds, function(f){ return f.status === "Current" ? "Current Funding" : "Potential Funding"; },
         ["Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes"],
@@ -3493,13 +3525,13 @@ function sourceReportHTML(){
   html += srCardHTML("allocations", "Allocations", d.allocations.length, d.allocated, !d.allocations.length
     ? '<div class="pb-empty-note">' + (fyNow !== null && fyNow !== proposedBudgetYear()
         ? 'The Budget is set to ' + fiscalYearLabel(proposedBudgetYear()) + ', so it has no allocations for ' + fiscalYearLabel(fyNow) + '.'
-        : 'No Budget subtopics use ' + esc(selected) + ' yet.') + '</div>'
+        : 'No Budget subtopics use ' + esc(shownName) + ' yet.') + '</div>'
     : srGroupsHTML("allocations", d.allocations, function(a){ return a.category || "Uncategorized"; },
         ["Subtopic"],
         function(a){ return [esc(a.subtopic)]; }));
 
   html += srCardHTML("spending", "Spending", d.spending.length, d.spent, !d.spending.length
-    ? '<div class="pb-empty-note">No event line items' + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + ' or recorded expenses are charged to ' + esc(selected) + '.</div>'
+    ? '<div class="pb-empty-note">No event line items' + (fyNow !== null ? ' in ' + fiscalYearLabel(fyNow) : '') + ' or recorded expenses are charged to ' + esc(shownName) + '.</div>'
     : srGroupsHTML("spending", d.spending, function(x){ return x.area; },
         ["Event / Expense", "Item / Subtopic", "Company / Vendor", "CFOAP", "Order Date"],
         function(x){ return [esc(x.event), esc(x.general), esc(x.company), esc(x.cfoap), esc(x.orderDate)]; }));
@@ -3518,7 +3550,9 @@ function exportSourceReportCSV(){
     });
     filename = "funding-sources-summary-" + (selectedBudgetYear() === null ? "all-years" : fiscalYearLabel(selectedBudgetYear()).replace("\u2013", "-")) + ".csv";
   } else {
-    var d = sourceReportData(selected);
+    var isNone = selected === UNASSIGNED_SOURCE;
+    var d = isNone ? sourceUnassignedData() : sourceReportData(selected);
+    if (isNone) selected = "No funding source";
     rows = [["Funding source", selected], ["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], ["Allocated", d.allocated.toFixed(2)], ["Awarded", d.awarded.toFixed(2)], ["Carried Over", d.carried.toFixed(2)], ["Salaries", d.salaries.toFixed(2)], ["Spent (incl. salaries)", d.spent.toFixed(2)], ["Remaining", d.remaining === null ? "" : d.remaining.toFixed(2)], ["Available", d.available.toFixed(2)], [],
       ["FUNDS & GRANTS"], ["Status", "Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes", "Amount"]];
     d.funds.forEach(function(f){ rows.push([f.status, f.name, f.applicationDate, f.cfoap, f.startDate, f.endDate, f.notes, f.amount.toFixed(2)]); });
