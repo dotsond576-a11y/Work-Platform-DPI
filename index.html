@@ -325,6 +325,7 @@ td.budget-indent{padding-left:24px;}
 .pb-subtopic-row input[type="number"]{width:120px;border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;font-family:var(--font-mono);}
 .pb-subtopic-row select{width:170px;border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;background:#fff;}
 .pb-subtopic-row select.unset{color:var(--text-faint);}
+.pb-subtopic-row select.pb-fund{width:200px;}
 .sr-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
 .sr-toolbar label{display:inline;margin:0;}
 .sr-toolbar select{border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;background:#fff;min-width:200px;width:auto;}
@@ -884,6 +885,7 @@ function buildState(loaded){
     s.attendedMigrated = false;
   }
   migrateAttendedIfNeeded(s);
+  migrateSubtopicFunds(s);
   return s;
 }
 
@@ -2925,14 +2927,13 @@ function expensePanelHTML(cat, sub){
   if (!expenses.length){
     html += '<div class="pb-empty-note">No expenses recorded for ' + esc(sub.name || "this subtopic") + ' yet.</div>';
   } else {
-    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th title="Which Current Funding account paid for this">Fund</th><th>Amount</th><th></th></tr></thead><tbody>';
+    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th>Amount</th><th></th></tr></thead><tbody>';
     expenses.forEach(function(x){
       var b = a + ' data-expense="' + x.id + '"';
       html += '<tr>' +
         '<td><input type="date" value="' + attr(x.date || "") + '" data-expense-field="date"' + b + '></td>' +
         '<td><input type="text" placeholder="What was bought" value="' + attr(x.description || "") + '" data-expense-field="description"' + b + ' style="min-width:200px;"></td>' +
         '<td><input type="text" placeholder="Vendor" value="' + attr(x.vendor || "") + '" data-expense-field="vendor"' + b + '></td>' +
-        '<td>' + expenseFundSelectHTML(x.fundId || "", 'aria-label="Fund" data-expense-field="fundId"' + b) + '</td>' +
         '<td>' + moneyInputHTML(x.amount, 'aria-label="Amount" data-expense-field="amount"' + b) + '</td>' +
         '<td style="width:1%;"><button type="button" class="row-action" data-action="remove-expense"' + b + ' title="Remove expense">&times;</button></td>' +
       '</tr>';
@@ -2940,7 +2941,7 @@ function expensePanelHTML(cat, sub){
     html += '</tbody></table></div>';
   }
   html += '<div class="pb-expenses-footer"><button type="button" class="btn btn-sm btn-primary" data-action="add-expense"' + a + '>+ Add expense</button>' +
-    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount, and from the chosen fund&rsquo;s balance on the Funding tab.</span></div>';
+    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount' + (fundById(sub.fundId) ? ', and from ' + esc(fundById(sub.fundId).name || "its fund") + '&rsquo;s balance on the Funding tab.' : '. Pick a Fund for this subtopic to deduct them from a fund&rsquo;s balance too.') + '</span></div>';
   return html + '</div>';
 }
 
@@ -2983,6 +2984,7 @@ function proposedBudgetHTML(){
         html += '<div class="pb-subtopic-row">' +
           '<input type="text" value="' + attr(sub.name||"") + '" placeholder="Subtopic" data-proposed-field="name" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
           fundingSourceSelectHTML(sub.fundingSource, 'data-proposed-field="fundingSource" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"', "Funding source") +
+          expenseFundSelectHTML(sub.fundId || "", 'class="pb-fund" title="Fund these expenses are paid from" aria-label="Fund" data-proposed-field="fundId" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
           moneyInputHTML(sub.amount, 'title="Proposed amount" aria-label="Proposed amount" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
           pbFigHTML("Spent", spent, "spent-" + sub.id, false) +
           pbFigHTML("Left", left, "left-" + sub.id, left < 0) +
@@ -3036,7 +3038,7 @@ function fundExpenses(fundId){
   ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
       (sub.expenses || []).forEach(function(x){
-        if (x.fundId === fundId) rows.push({ date: x.date || "", description: x.description || "", vendor: x.vendor || "", category: cat.name || "", subtopic: sub.name || "", amount: Number(x.amount) || 0 });
+        if (sub.fundId && sub.fundId === fundId) rows.push({ date: x.date || "", description: x.description || "", vendor: x.vendor || "", category: cat.name || "", subtopic: sub.name || "", amount: Number(x.amount) || 0 });
       });
     });
   });
@@ -3052,7 +3054,7 @@ function currentFundsSpentTotal(){ return fundingList("current").reduce(function
 // Dropdown of Current Funding accounts for an expense. A fund that is no longer current stays listed so it isn't silently dropped.
 function expenseFundSelectHTML(value, attrs){
   var funds = fundingList("current").slice();
-  var opts = '<option value="">&mdash; No fund &mdash;</option>' + funds.map(function(f){
+  var opts = '<option value="">Fund: none</option>' + funds.map(function(f){
     var label = (f.name || "Untitled fund") + (f.source ? " (" + f.source + ")" : "");
     return '<option value="' + attr(f.id) + '"' + (f.id === value ? ' selected' : '') + '>' + esc(label) + '</option>';
   }).join("");
@@ -3060,14 +3062,31 @@ function expenseFundSelectHTML(value, attrs){
     var old = fundById(value);
     opts += '<option value="' + attr(value) + '" selected>' + esc(old ? (old.name || "Untitled fund") + " (not current)" : "Removed fund") + '</option>';
   }
-  return '<select ' + attrs + (value ? '' : ' class="unset"') + '>' + opts + '</select>';
+  if (!value) attrs = /class="/.test(attrs) ? attrs.replace('class="', 'class="unset ') : attrs + ' class="unset"';
+  return '<select ' + attrs + '>' + opts + '</select>';
 }
-// A sensible fund for a new expense: the subtopic's last-used fund, else the one current fund from its funding source.
-function defaultFundForSubtopic(sub){
-  var withFund = (sub.expenses || []).filter(function(x){ return x.fundId && isCurrentFund(x.fundId); });
-  if (withFund.length) return withFund[withFund.length - 1].fundId;
-  var matches = sub.fundingSource ? fundingList("current").filter(function(f){ return sameSource(f.source, sub.fundingSource); }) : [];
-  return matches.length === 1 ? matches[0].id : "";
+// Each Budget subtopic is paid from one fund. For subtopics that don't have one yet, pick it
+// once when the data loads: the fund their expenses were already charged to (most used),
+// else the single current fund from the subtopic's funding source. A deliberate "No fund"
+// choice is stored as "" and left alone.
+function migrateSubtopicFunds(s){
+  var current = (s.funding && s.funding.current) || [];
+  ((s.proposedBudget && s.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){
+      if (sub.fundId !== undefined) return;
+      var counts = {};
+      (sub.expenses || []).forEach(function(x){ if (x.fundId && current.some(function(f){ return f.id === x.fundId; })) counts[x.fundId] = (counts[x.fundId] || 0) + 1; });
+      var best = Object.keys(counts).sort(function(a, b){ return counts[b] - counts[a]; })[0];
+      if (best){
+        sub.fundId = best;
+        var bf = current.find(function(f){ return f.id === best; });
+        if (!sub.fundingSource && bf && bf.source) sub.fundingSource = bf.source;
+        return;
+      }
+      var matches = sub.fundingSource ? current.filter(function(f){ return sameSource(f.source, sub.fundingSource); }) : [];
+      if (matches.length === 1) sub.fundId = matches[0].id;
+    });
+  });
 }
 
 function fundingHTML(){
@@ -3115,7 +3134,7 @@ function fundingHTML(){
       if (section === "current" && ui.fundExpensesOpen && ui.fundExpensesOpen[fund.id]){
         var fx = fundExpenses(fund.id);
         html += '<tr><td colspan="' + cols + '" style="background:#F8FAFC;padding:10px 14px;">' + (!fx.length
-          ? '<div class="pb-empty-note">No expenses are charged to ' + esc(fund.name || "this fund") + ' yet. Pick it in the Fund column of an expense on the Budget tab.</div>'
+          ? '<div class="pb-empty-note">No expenses are charged to ' + esc(fund.name || "this fund") + ' yet. Pick it as the Fund on a subtopic on the Budget tab.</div>'
           : '<table class="data-table" style="width:auto;min-width:560px;"><thead><tr><th>Date</th><th>Description</th><th>Vendor</th><th>Budget line</th><th style="text-align:right;">Amount</th></tr></thead><tbody>' +
             fx.map(function(x){ return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.description) + '</td><td>' + esc(x.vendor) + '</td><td>' + esc(x.category) + (x.subtopic ? ' &rsaquo; ' + esc(x.subtopic) : '') + '</td><td class="sr-money">' + fmtMoney(x.amount) + '</td></tr>'; }).join("") +
             '</tbody></table>') +
@@ -3206,7 +3225,7 @@ function sourceReportData(source){
       }
       // Budget-page expenses count as spending from their fund's source (or the subtopic's, with no fund).
       (sub.expenses || []).forEach(function(x){
-        var fund = fundById(x.fundId);
+        var fund = fundById(sub.fundId);
         if (!sameSource(fund && fund.source ? fund.source : sub.fundingSource, source)) return;
         spending.push({ area: "Budget: " + (cat.name || "Uncategorized"), event: x.description || "", eventDate: x.date || "", general: sub.name || "", company: x.vendor || "", cfoap: fund ? (fund.cfoap || "") : "", orderDate: x.date || "", amount: Number(x.amount) || 0 });
       });
@@ -4227,7 +4246,7 @@ var ACTIONS = {
     var cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === t.getAttribute("data-category"); });
     var sub = cat ? (cat.subtopics||[]).find(function(x){ return x.id === t.getAttribute("data-subtopic"); }) : null;
     if (!sub) return;
-    var expense = { id: uid(), date: todayISO(), description: "", vendor: "", fundId: defaultFundForSubtopic(sub), amount: 0 };
+    var expense = { id: uid(), date: todayISO(), description: "", vendor: "", amount: 0 };
     subtopicExpenses(sub).push(expense);
     ui.pbExpensesOpen = ui.pbExpensesOpen || {};
     ui.pbExpensesOpen[sub.id] = true;
@@ -4465,7 +4484,6 @@ document.addEventListener("input", function(e){
       var exField = t.getAttribute("data-expense-field");
       expense[exField] = exField === "amount" ? parseMoney(t.value) : t.value;
       if (exField === "amount") refreshPbFigures();
-      if (exField === "fundId") t.classList.toggle("unset", !t.value);
     }
     saveState();
   } else if (t.matches("[data-proposed-field]")){
@@ -4478,6 +4496,11 @@ document.addEventListener("input", function(e){
         if (pbSub){
           pbSub[field] = field === "amount" ? parseMoney(t.value) : t.value;
           if (field === "amount") refreshPbFigures();
+          if (field === "fundId"){
+            var chosenFund = fundById(t.value);
+            if (chosenFund && chosenFund.source) pbSub.fundingSource = chosenFund.source;
+            saveState(); render(); return;
+          }
         }
       } else {
         pbCat[field] = t.value;
