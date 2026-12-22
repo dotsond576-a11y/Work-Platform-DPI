@@ -2996,7 +2996,6 @@ function proposedBudgetHTML(){
         var open = !!(ui.pbExpensesOpen && ui.pbExpensesOpen[sub.id]);
         html += '<div class="pb-subtopic-row">' +
           '<input type="text" value="' + attr(sub.name||"") + '" placeholder="Subtopic" data-proposed-field="name" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
-          fundingSourceSelectHTML(sub.fundingSource, 'data-proposed-field="fundingSource" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"', "Funding source") +
           expenseFundSelectHTML(sub.fundId || "", 'class="pb-fund" title="Fund these expenses are paid from" aria-label="Fund" data-proposed-field="fundId" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
           moneyInputHTML(sub.amount, 'title="Proposed amount" aria-label="Proposed amount" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
           pbFigHTML("Spent", spent, "spent-" + sub.id, false) +
@@ -3233,7 +3232,9 @@ function sourceReportData(source, forCarry){
   var includeAllocations = fy === null || fy === proposedBudgetYear();
   (includeAllocations ? ((state.proposedBudget && state.proposedBudget.categories) || []) : []).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
-      if (sameSource(sub.fundingSource, source)){
+      // A subtopic's money comes from its Fund's source (older subtopics without a fund keep their saved source).
+      var subFund = fundById(sub.fundId);
+      if (sameSource(subFund && subFund.source ? subFund.source : sub.fundingSource, source)){
         allocations.push({ category: cat.name || "", subtopic: sub.name || "", amount: Number(sub.amount) || 0 });
       }
       // Budget-page expenses count as spending from their fund's source (or the subtopic's, with no fund).
