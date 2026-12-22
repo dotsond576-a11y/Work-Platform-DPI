@@ -2809,30 +2809,40 @@ function cumulativeSpendSVG(fy, budget){
 }
 
 function barChartSVG(events){
-  var data = events.map(function(e){ var t = budgetTotals(e); return { name: e.title, total: t.total }; })
+  var data = events.map(function(e){ var t = budgetTotals(e); return { name: e.title || "Untitled event", date: e.date || "", total: t.total }; })
                     .filter(function(d){ return d.total; });
   if (!data.length) return emptyState("No budget data yet.", "");
-  var w = 720, h = 320, padL = 60, padB = 70, padT = 20, padR = 20;
-  var chartW = w - padL - padR, chartH = h - padT - padB;
-  var maxVal = Math.max.apply(null, data.map(function(d){ return d.total; }).concat([1]));
-  var niceMax = Math.ceil(maxVal / 5) * 5 || 5;
-  var groupW = chartW / data.length;
-  var barW = Math.min(44, groupW / 2);
-  var svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:auto;max-width:760px;" font-family="Inter, sans-serif">';
-  for (var g = 0; g <= 4; g++){
-    var gy = padT + chartH - (chartH * g / 4);
-    var gval = niceMax * g / 4;
-    svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (w-padR) + '" y2="' + gy + '" stroke="#E2E8F0" stroke-width="1"/>';
-    svg += '<text x="' + (padL-8) + '" y="' + (gy+4) + '" font-size="10" fill="#64748B" text-anchor="end">' + Math.round(gval).toLocaleString() + '</text>';
+  // Horizontal bars so full event names fit; long names wrap onto up to three lines.
+  function wrap(name){
+    var words = String(name).split(/\s+/), lines = [], line = "";
+    words.forEach(function(wd){
+      if ((line + " " + wd).trim().length > 34 && line){ lines.push(line); line = wd; }
+      else line = (line + " " + wd).trim();
+    });
+    if (line) lines.push(line);
+    if (lines.length > 3){ lines = lines.slice(0, 3); lines[2] = lines[2].replace(/.{0,1}$/, "") + "\u2026"; }
+    return lines;
   }
-  data.forEach(function(d, i){
-    var cx = padL + groupW * i + groupW/2;
-    var barH = (d.total / niceMax) * chartH;
-    svg += '<rect x="' + (cx-barW/2) + '" y="' + (padT+chartH-barH) + '" width="' + barW + '" height="' + barH + '" fill="#13294B" rx="3"/>';
-    var label = d.name.length > 14 ? d.name.slice(0,13) + "…" : d.name;
-    svg += '<text x="' + cx + '" y="' + (padT+chartH+18) + '" font-size="10.5" fill="#1A202C" text-anchor="middle">' + esc(label) + '</text>';
+  var w = 760, labelW = 250, padR = 90, padT = 6, lineH = 13;
+  var rows = data.map(function(d){ var ls = wrap(d.name); return { d: d, lines: ls, h: Math.max(30, ls.length * lineH + 12) }; });
+  var h = padT + rows.reduce(function(t, r){ return t + r.h; }, 0) + 6;
+  var maxVal = Math.max.apply(null, data.map(function(d){ return d.total; }).concat([1]));
+  var barMaxW = w - labelW - padR;
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Total cost by event" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  var y = padT;
+  rows.forEach(function(r){
+    var mid = y + r.h / 2, barW = Math.max(2, r.d.total / maxVal * barMaxW);
+    svg += '<g><title>' + esc(r.d.name) + (r.d.date ? ' (' + esc(r.d.date) + ')' : '') + ': ' + fmtMoney(r.d.total) + '</title>';
+    var ty = mid - (r.lines.length - 1) * lineH / 2 + 4;
+    r.lines.forEach(function(ln, i){
+      svg += '<text x="' + (labelW - 10) + '" y="' + (ty + i * lineH) + '" font-size="11.5" fill="#1A202C" text-anchor="end">' + esc(ln) + '</text>';
+    });
+    svg += '<rect x="' + labelW + '" y="' + (mid - 8) + '" width="' + barW + '" height="16" fill="#13294B" rx="3"/>';
+    svg += '<text x="' + (labelW + barW + 6) + '" y="' + (mid + 4) + '" font-size="11" fill="#334155" font-family="var(--font-mono), monospace">' + fmtMoney(r.d.total) + '</text>';
+    svg += '</g>';
+    y += r.h;
   });
-  svg += '<line x1="' + padL + '" y1="' + (padT+chartH) + '" x2="' + (w-padR) + '" y2="' + (padT+chartH) + '" stroke="#94A3B8" stroke-width="1.5"/>';
+  svg += '<line x1="' + labelW + '" y1="' + padT + '" x2="' + labelW + '" y2="' + (h - 6) + '" stroke="#94A3B8" stroke-width="1"/>';
   svg += '</svg>';
   return svg;
 }
@@ -3217,7 +3227,7 @@ function addFundingSourceModal(onAdded){
 
 // Everything the report needs for one source: proposed allocations from the
 // Proposed Budget, and actual spending from event budget line items.
-function sourceReportData(source){
+function sourceReportData(source, forCarry){
   var allocations = [], spending = [];
   var fy = selectedBudgetYear();
   var includeAllocations = fy === null || fy === proposedBudgetYear();
@@ -3242,6 +3252,8 @@ function sourceReportData(source){
   var funds = [];
   FUNDING_SECTIONS.forEach(function(pair){
     fundingList(pair[0]).forEach(function(f){
+      // Undated funds show in every year; leave them out of carry-over sums so they aren't counted repeatedly.
+      if (forCarry && !(f.startDate || f.applicationDate || f.endDate)) return;
       if (sameSource(f.source, source) && fundInBudgetYear(f)) funds.push({ status: pair[0] === "current" ? "Current" : "Potential", name: f.name || "", applicationDate: f.applicationDate || "", cfoap: f.cfoap || "", amount: Number(f.amount) || 0, programming: Number(f.programming) || 0, startDate: f.startDate || "", endDate: f.endDate || "", notes: f.notes || "" });
     });
   });
@@ -3251,7 +3263,26 @@ function sourceReportData(source){
   var programming = funds.reduce(function(t, f){ return t + (f.status === "Current" ? f.programming : 0); }, 0);
   var allocated = allocations.reduce(function(t, a){ return t + a.amount; }, 0);
   var spent = spending.reduce(function(t, x){ return t + x.amount; }, 0);
-  return { funds: funds, allocations: allocations, spending: spending, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+  var carried = forCarry ? 0 : sourceCarriedOver(source, fy);
+  return { funds: funds, allocations: allocations, spending: spending, carried: carried, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+}
+
+// Unspent money from earlier school years rolls into the year being viewed:
+// for each earlier year, awarded (Current Funding starting that year) minus
+// spent that year. An overspent year carries a negative amount.
+function sourceCarriedOver(source, fy){
+  if (fy === null) return 0;
+  var years = budgetYearOptions().filter(function(y){ return y < fy; });
+  if (!years.length) return 0;
+  var saved = ui.budgetYear, total = 0;
+  try {
+    years.forEach(function(y){
+      ui.budgetYear = String(y);
+      var d = sourceReportData(source, true);
+      total += d.awarded - d.spent;
+    });
+  } finally { ui.budgetYear = saved; }
+  return total;
 }
 
 // Remaining is only meaningful against a Proposed Budget for that year.
@@ -3329,36 +3360,44 @@ function sourceReportHTML(){
 
   if (!selected){
     if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Budget subtopics and event line items.");
-    var sumAwarded = 0, sumAllocated = 0, sumSpent = 0;
+    var sumAwarded = 0, sumAllocated = 0, sumSpent = 0, sumCarried = 0, sumAvailable = 0;
+    var showCarry = selectedBudgetYear() !== null;
     html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th><th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' +
+      '<th>Funding Source</th>' + (showCarry ? '<th style="text-align:right;" title="Awarded minus spent in earlier school years">Carried Over</th>' : '') + '<th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' + (showCarry ? '<th style="text-align:right;" title="Carried over + awarded − spent">Available</th>' : '') + '' +
     '</tr></thead><tbody>';
     sources.forEach(function(n){
       var d = sourceReportData(n);
+      sumCarried += d.carried; sumAvailable += d.available;
       sumAwarded += d.awarded; sumAllocated += d.allocated; sumSpent += d.spent;
       html += '<tr>' +
         '<td><a href="#" data-action="open-source-report" data-name="' + attr(n) + '" style="font-weight:600;color:var(--blue-800);text-decoration:none;">' + esc(n) + '</a></td>' +
+        (showCarry ? '<td class="sr-money"' + (d.carried < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(d.carried) + '</td>' : '') +
         '<td class="sr-money">' + fmtMoney(d.awarded) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.allocated) + '</td>' +
         '<td class="sr-money">' + fmtMoney(d.spent) + '</td>' +
         '<td class="sr-money"' + (d.remaining < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtRemaining(d.remaining) + '</td>' +
+        (showCarry ? '<td class="sr-money" style="font-weight:700;' + (d.available < 0 ? 'color:#DC2626;' : '') + '">' + fmtMoney(d.available) + '</td>' : '') +
       '</tr>';
     });
     html += '</tbody><tfoot><tr><td>Total</td>' +
+      (showCarry ? '<td class="sr-money">' + fmtMoney(sumCarried) + '</td>' : '') +
       '<td class="sr-money">' + fmtMoney(sumAwarded) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumAllocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumSpent) + '</td>' +
       '<td class="sr-money">' + fmtRemaining(sourceReportData("").remaining === null ? null : sumAllocated - sumSpent) + '</td>' +
+      (showCarry ? '<td class="sr-money"' + (sumAvailable < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(sumAvailable) + '</td>' : '') +
     '</tr></tfoot></table></div>';
     return html;
   }
 
   var d = sourceReportData(selected);
   html += '<div class="sr-stats">' +
+    (selectedBudgetYear() !== null ? '<div class="sr-stat"><div class="sr-stat-label">Carried over from earlier years</div><div class="sr-stat-value' + (d.carried < 0 ? ' over' : '') + '">' + fmtMoney(d.carried) + '</div></div>' : '') +
     '<div class="sr-stat"><div class="sr-stat-label">Awarded (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.awarded) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Allocated (Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Spent (events + recorded expenses)</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '">' + fmtRemaining(d.remaining) + '</div></div>' +
+    (selectedBudgetYear() !== null ? '<div class="sr-stat"><div class="sr-stat-label">Available (carried over + awarded &minus; spent)</div><div class="sr-stat-value' + (d.available < 0 ? ' over' : '') + '">' + fmtMoney(d.available) + '</div></div>' : '') +
   '</div>';
 
   var fyNow = selectedBudgetYear();
@@ -3390,15 +3429,15 @@ function exportSourceReportCSV(){
   var rows, filename;
   if (!selected){
     rows = [["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], [],
-      ["Funding Source", "Awarded (Current)", "Allocated (Budget)", "Spent (Events + Expenses)", "Remaining"]];
+      ["Funding Source", "Carried Over", "Awarded (Current)", "Allocated (Budget)", "Spent (Events + Expenses)", "Remaining", "Available"]];
     fundingSources().forEach(function(n){
       var d = sourceReportData(n);
-      rows.push([n, d.awarded.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2)]);
+      rows.push([n, d.carried.toFixed(2), d.awarded.toFixed(2), d.allocated.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2), d.available.toFixed(2)]);
     });
     filename = "funding-sources-summary-" + (selectedBudgetYear() === null ? "all-years" : fiscalYearLabel(selectedBudgetYear()).replace("\u2013", "-")) + ".csv";
   } else {
     var d = sourceReportData(selected);
-    rows = [["Funding source", selected], ["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], ["Awarded", d.awarded.toFixed(2)], ["Allocated", d.allocated.toFixed(2)], ["Spent", d.spent.toFixed(2)], ["Remaining", d.remaining === null ? "" : d.remaining.toFixed(2)], [],
+    rows = [["Funding source", selected], ["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], ["Carried Over", d.carried.toFixed(2)], ["Awarded", d.awarded.toFixed(2)], ["Allocated", d.allocated.toFixed(2)], ["Spent", d.spent.toFixed(2)], ["Remaining", d.remaining === null ? "" : d.remaining.toFixed(2)], ["Available", d.available.toFixed(2)], [],
       ["FUNDS & GRANTS"], ["Status", "Fund Name", "Application Date", "CFOAP", "Start Date", "End Date", "Notes", "Amount"]];
     d.funds.forEach(function(f){ rows.push([f.status, f.name, f.applicationDate, f.cfoap, f.startDate, f.endDate, f.notes, f.amount.toFixed(2)]); });
     rows.push([], ["ALLOCATIONS"], ["Category", "Subtopic", "Amount"]);
