@@ -772,6 +772,10 @@ function defaultState(){
     attendanceBoardIds: ["board-cs-educator", "board-ai-ambass", "board-summer"],
     mailingListBoardIds: ["board-newsletters"],
     proposedBudget: { categories: [] },
+    // Budgets for school years other than the one open on the Budget tab, keyed by year.
+    budgetsByYear: {},
+    // Carry-over typed on the Source Report: { year: { source key: amount } }.
+    manualCarryOver: {},
     proposedBudgetSeeded: false,
     summerSubcategoriesSeeded: false,
     lineItemCategories: [],
@@ -2436,7 +2440,7 @@ function sourceFirstSpendingYear(source){
   (state.events || []).forEach(function(ev){
     if ((ev.budgetItems || []).some(function(it){ return sameSource(it.funds, source); })) see(ev.date);
   });
-  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+  allBudgetCategories().forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
       var fund = (sub.fundId && typeof fundById === "function") ? fundById(sub.fundId) : null;
       if (!sameSource(fund && fund.source ? fund.source : sub.fundingSource, source)) return;
@@ -2444,6 +2448,55 @@ function sourceFirstSpendingYear(source){
     });
   });
   return first;
+}
+// Open another school year's budget on the Budget tab: the open one is put away
+// in budgetsByYear and the chosen year's budget (or a new empty one) comes out.
+function switchBudgetYear(newYear){
+  var oldYear = proposedBudgetYear();
+  if (!isFinite(newYear) || newYear === oldYear) return;
+  state.budgetsByYear = state.budgetsByYear || {};
+  var cur = state.proposedBudget || { categories: [] };
+  cur.fiscalYear = oldYear;
+  if ((cur.categories || []).length) state.budgetsByYear[oldYear] = cur; else delete state.budgetsByYear[oldYear];
+  var next = state.budgetsByYear[newYear] || { categories: [] };
+  delete state.budgetsByYear[newYear];
+  next.fiscalYear = newYear;
+  state.proposedBudget = next;
+  saveState(); render();
+}
+// Start a year's budget from another year's: same categories, subtopics and
+// proposed amounts; no expenses or notes, and funds are picked again.
+function copyBudgetFrom(fromYear){
+  var src = allBudgets().find(function(b){ return b.year === fromYear; });
+  if (!src) return;
+  state.proposedBudget.categories = (src.budget.categories || []).map(function(c){
+    return { id: uid(), name: c.name || "", collapsed: false, subtopics: (c.subtopics || []).map(function(sub){
+      return { id: uid(), name: sub.name || "", fundingSource: sub.fundingSource || "", amount: Number(sub.amount) || 0, notes: "", expenses: [] };
+    }) };
+  });
+  migrateSubtopicFunds(state);
+  saveState(); render();
+}
+
+// Every school year's budget: the one open on the Budget tab (state.proposedBudget)
+// plus the others kept in state.budgetsByYear.
+function allBudgets(s){
+  s = s || state;
+  var out = [], active = s.proposedBudget, activeYear = active && typeof active.fiscalYear === "number" ? active.fiscalYear : currentFiscalYear();
+  if (active) out.push({ year: activeYear, budget: active });
+  Object.keys(s.budgetsByYear || {}).forEach(function(y){
+    if (Number(y) !== activeYear && s.budgetsByYear[y]) out.push({ year: Number(y), budget: s.budgetsByYear[y] });
+  });
+  return out;
+}
+function allBudgetCategories(s){
+  var cats = [];
+  allBudgets(s).forEach(function(b){ (b.budget.categories || []).forEach(function(c){ cats.push(c); }); });
+  return cats;
+}
+function budgetCategoriesForYear(fy){
+  var b = allBudgets().find(function(x){ return x.year === fy; });
+  return b ? (b.budget.categories || []) : [];
 }
 function proposedBudgetYear(){
   var fy = state.proposedBudget && state.proposedBudget.fiscalYear;
@@ -2454,6 +2507,7 @@ function budgetYearOptions(){
   var years = {};
   years[currentFiscalYear()] = true;
   years[proposedBudgetYear()] = true;
+  allBudgets().forEach(function(b){ if ((b.budget.categories || []).length) years[b.year] = true; });
   state.events.forEach(function(e){ var fy = fiscalYearOf(e.date); if (fy !== null && (e.budgetItems || []).length) years[fy] = true; });
   FUNDING_SECTIONS.forEach(function(pair){
     fundingList(pair[0]).forEach(function(f){
@@ -2989,16 +3043,24 @@ function proposedBudgetHTML(){
   var pbYear = proposedBudgetYear(), cy = currentFiscalYear();
   var pbYears = [];
   for (var y = Math.min(pbYear, cy) - 2; y <= Math.max(pbYear, cy) + 2; y++) pbYears.push(y);
+  allBudgets().forEach(function(b){ if (pbYears.indexOf(b.year) < 0) pbYears.push(b.year); });
+  pbYears.sort(function(a, b){ return a - b; });
   var html = '<div class="toolbar" style="margin-bottom:14px;">' +
     '<div class="sr-toolbar" style="margin:0;"><label style="font-weight:600;font-size:13px;">Budget year</label>' +
       '<select id="proposed-budget-year-select" style="min-width:140px;">' +
-        pbYears.map(function(fy){ return '<option value="' + fy + '"' + (fy === pbYear ? ' selected' : '') + '>' + fiscalYearLabel(fy) + '</option>'; }).join("") +
+        pbYears.map(function(fy){
+          var has = budgetCategoriesForYear(fy).length;
+          return '<option value="' + fy + '"' + (fy === pbYear ? ' selected' : '') + '>' + fiscalYearLabel(fy) + (fy === cy ? ' (current)' : '') + (has && fy !== pbYear ? ' \u2022' : '') + '</option>';
+        }).join("") +
       '</select></div>' +
     '<div class="grow"></div>' +
     '<button class="btn btn-primary btn-sm" data-action="add-budget-category">+ Add category</button>' +
   '</div>';
   if (!categories.length){
-    return html + emptyState("No budget yet.", "Add a category to start planning the year's budget.");
+    var others = allBudgets().filter(function(b){ return b.year !== pbYear && (b.budget.categories || []).length; })
+      .sort(function(a, b){ return Math.abs(a.year - pbYear) - Math.abs(b.year - pbYear) || b.year - a.year; });
+    return html + emptyState("No " + fiscalYearLabel(pbYear) + " budget yet.", "Add a category to start planning this year's budget.") +
+      (others.length ? '<div style="text-align:center;margin-top:-6px;"><button class="btn btn-sm" data-action="copy-budget-from" data-year="' + others[0].year + '">Copy categories &amp; amounts from ' + fiscalYearLabel(others[0].year) + '</button></div>' : '');
   }
   html += '<div class="pb-list">';
   categories.forEach(function(cat){
@@ -3073,7 +3135,7 @@ function fundById(id){
 function isCurrentFund(id){ return !!fundingList("current").find(function(x){ return x.id === id; }); }
 function fundExpenses(fundId){
   var rows = [];
-  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+  allBudgetCategories().forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
       (sub.expenses || []).forEach(function(x){
         if (sub.fundId && sub.fundId === fundId) rows.push({ date: x.date || "", description: x.description || "", vendor: x.vendor || "", category: cat.name || "", subtopic: sub.name || "", amount: Number(x.amount) || 0 });
@@ -3109,7 +3171,7 @@ function expenseFundSelectHTML(value, attrs){
 // choice is stored as "" and left alone.
 function migrateSubtopicFunds(s){
   var current = (s.funding && s.funding.current) || [];
-  ((s.proposedBudget && s.proposedBudget.categories) || []).forEach(function(cat){
+  allBudgetCategories(s).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
       if (sub.fundId !== undefined) return;
       var counts = {};
@@ -3255,8 +3317,8 @@ function addFundingSourceModal(onAdded){
 function sourceReportData(source){
   var allocations = [], spending = [];
   var fy = selectedBudgetYear();
-  var includeAllocations = fy === null || fy === proposedBudgetYear();
-  (includeAllocations ? ((state.proposedBudget && state.proposedBudget.categories) || []) : []).forEach(function(cat){
+  // Each school year has its own budget; "All years" uses every budget.
+  (fy === null ? allBudgetCategories() : budgetCategoriesForYear(fy)).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){
       // A subtopic's money comes from its Fund's source (older subtopics without a fund keep their saved source).
       var subFund = fundById(sub.fundId);
@@ -3289,7 +3351,7 @@ function sourceReportData(source){
   var allocated = allocations.reduce(function(t, a){ return t + a.amount; }, 0);
   var spent = spending.reduce(function(t, x){ return t + x.amount; }, 0);
   var carried = fy === null ? 0 : manualCarry(source, fy);
-  return { funds: funds, allocations: allocations, spending: spending, carried: carried, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+  return { funds: funds, allocations: allocations, spending: spending, carried: carried, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: allocated - spent };
 }
 
 // Carry-over is typed in by hand on the Source Report: one amount per funding
@@ -3404,7 +3466,7 @@ function sourceReportHTML(){
       '<td class="sr-money">' + fmtMoney(sumAwarded) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumAllocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumSpent) + '</td>' +
-      '<td class="sr-money">' + fmtRemaining(sourceReportData("").remaining === null ? null : sumAllocated - sumSpent) + '</td>' +
+      '<td class="sr-money"' + (sumAllocated - sumSpent < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(sumAllocated - sumSpent) + '</td>' +
       (showCarry ? '<td class="sr-money" id="sr-avail-total"' + (sumAvailable < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(sumAvailable) + '</td>' : '') +
     '</tr></tfoot></table></div>';
     return html;
@@ -3429,9 +3491,7 @@ function sourceReportHTML(){
         function(f){ return [esc(f.name), esc(f.applicationDate), esc(f.cfoap), esc(f.startDate), esc(f.endDate), esc(f.notes)]; }));
 
   html += srCardHTML("allocations", "Allocations", d.allocations.length, d.allocated, !d.allocations.length
-    ? '<div class="pb-empty-note">' + (fyNow !== null && fyNow !== proposedBudgetYear()
-        ? 'The Budget is set to ' + fiscalYearLabel(proposedBudgetYear()) + ', so it has no allocations for ' + fiscalYearLabel(fyNow) + '.'
-        : 'No Budget subtopics use ' + esc(selected) + ' yet.') + '</div>'
+    ? '<div class="pb-empty-note">No ' + (fyNow !== null ? fiscalYearLabel(fyNow) + ' ' : '') + 'Budget subtopics use ' + esc(selected) + ' yet.</div>'
     : srGroupsHTML("allocations", d.allocations, function(a){ return a.category || "Uncategorized"; },
         ["Subtopic"],
         function(a){ return [esc(a.subtopic)]; }));
@@ -4334,6 +4394,7 @@ var ACTIONS = {
       if (el) el.focus();
     }, 30);
   },
+  "copy-budget-from": function(t){ copyBudgetFrom(parseInt(t.getAttribute("data-year"), 10)); },
   "toggle-fund-expenses": function(t){
     var id = t.getAttribute("data-fund");
     ui.fundExpensesOpen = ui.fundExpensesOpen || {};
@@ -4384,7 +4445,7 @@ var ACTIONS = {
     var swap = function(v){ return sameSource(v, oldName) ? newName : v; };
     state.fundingSources = fundingSources().map(swap);
     FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ f.source = swap(f.source); }); });
-    ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    allBudgetCategories().forEach(function(cat){
       (cat.subtopics || []).forEach(function(sub){ sub.fundingSource = swap(sub.fundingSource); });
     });
     (state.events || []).forEach(function(ev){ (ev.budgetItems || []).forEach(function(it){ it.funds = swap(it.funds); }); });
@@ -4626,9 +4687,7 @@ document.addEventListener("change", function(e){
     ui.budgetYear = t.value;
     render();
   } else if (t.matches("#proposed-budget-year-select")){
-    state.proposedBudget = state.proposedBudget || { categories: [] };
-    state.proposedBudget.fiscalYear = parseInt(t.value, 10);
-    saveState(); render();
+    switchBudgetYear(parseInt(t.value, 10));
   } else if (t.matches("#source-report-select")){
     ui.sourceReportSource = t.value;
     render();
