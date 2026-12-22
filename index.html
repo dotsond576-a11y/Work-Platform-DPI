@@ -355,6 +355,11 @@ td.budget-indent{padding-left:24px;}
 td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-empty-note{color:var(--text-faint);font-size:12.5px;padding:4px 0;}
 .pb-subtopic-row{flex-wrap:wrap;}
+.pb-year-locked{display:inline-block;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;font-weight:600;font-size:13px;}
+table.sr-summary{table-layout:fixed;width:100%;}
+table.sr-summary th:first-child{width:22%;}
+table.sr-summary input[type=number]{width:100%;max-width:150px;box-sizing:border-box;text-align:right;font-family:var(--font-mono);}
+table.sr-summary td:nth-child(2){text-align:right;}
 .pb-subtopic-row input.money-input{flex:0 0 130px;width:130px;}
 input.money-input{font-family:var(--font-mono);text-align:right;}
 input.sr-carry-tile{width:100%;font-size:18px;font-weight:700;padding:4px 8px;border:1px solid var(--border);border-radius:6px;}
@@ -2468,10 +2473,10 @@ function sourceFirstSpendingYear(source){
   });
   return first;
 }
-function proposedBudgetYear(){
-  var fy = state.proposedBudget && state.proposedBudget.fiscalYear;
-  return typeof fy === "number" ? fy : currentFiscalYear();
-}
+// The budget is locked to 2026–27 so it can't be moved to another school year
+// by accident (changing the year used to move the whole budget).
+var LOCKED_BUDGET_YEAR = 2026;
+function proposedBudgetYear(){ return LOCKED_BUDGET_YEAR; }
 
 function budgetYearOptions(){
   var years = {};
@@ -3009,14 +3014,10 @@ function expensePanelHTML(cat, sub){
 
 function proposedBudgetHTML(){
   var categories = (state.proposedBudget && state.proposedBudget.categories) || [];
-  var pbYear = proposedBudgetYear(), cy = currentFiscalYear();
-  var pbYears = [];
-  for (var y = Math.min(pbYear, cy) - 2; y <= Math.max(pbYear, cy) + 2; y++) pbYears.push(y);
+  var pbYear = proposedBudgetYear();
   var html = '<div class="toolbar" style="margin-bottom:14px;">' +
     '<div class="sr-toolbar" style="margin:0;"><label style="font-weight:600;font-size:13px;">Budget year</label>' +
-      '<select id="proposed-budget-year-select" style="min-width:140px;">' +
-        pbYears.map(function(fy){ return '<option value="' + fy + '"' + (fy === pbYear ? ' selected' : '') + '>' + fiscalYearLabel(fy) + '</option>'; }).join("") +
-      '</select></div>' +
+      '<span class="pb-year-locked" title="The budget is locked to this school year">' + fiscalYearLabel(pbYear) + '</span></div>' +
     '<div class="grow"></div>' +
     '<button class="btn btn-primary btn-sm" data-action="add-budget-category">+ Add category</button>' +
   '</div>';
@@ -3405,8 +3406,8 @@ function sourceReportHTML(){
     if (!sources.length) return html + emptyState("No funding sources yet.", "Add a source, then pick it on Budget subtopics and event line items.");
     var sumAwarded = 0, sumAllocated = 0, sumSpent = 0, sumCarried = 0, sumAvailable = 0;
     var showCarry = selectedBudgetYear() !== null;
-    html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-      '<th>Funding Source</th>' + (showCarry ? '<th title="Type the amount carried over from earlier years">Carried Over</th>' : '') + '<th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' + (showCarry ? '<th style="text-align:right;" title="Carried over + awarded − spent">Available</th>' : '') + '' +
+    html += '<div class="data-table-wrap"><table class="data-table sr-summary"><thead><tr>' +
+      '<th>Funding Source</th>' + (showCarry ? '<th style="text-align:right;" title="Type the amount carried over from earlier years">Carried Over</th>' : '') + '<th style="text-align:right;">Awarded (Current)</th><th style="text-align:right;">Allocated (Budget)</th><th style="text-align:right;" title="Event line items plus expenses recorded on the Budget tab">Spent</th><th style="text-align:right;">Remaining</th>' + (showCarry ? '<th style="text-align:right;" title="Carried over + awarded − spent">Available</th>' : '') + '' +
     '</tr></thead><tbody>';
     sources.forEach(function(n, idx){
       var d = sourceReportData(n);
@@ -3423,7 +3424,7 @@ function sourceReportHTML(){
       '</tr>';
     });
     html += '</tbody><tfoot><tr><td>Total</td>' +
-      (showCarry ? '<td class="sr-money" id="sr-carry-total" style="text-align:left;">' + fmtMoney(sumCarried) + '</td>' : '') +
+      (showCarry ? '<td class="sr-money" id="sr-carry-total">' + fmtMoney(sumCarried) + '</td>' : '') +
       '<td class="sr-money">' + fmtMoney(sumAwarded) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumAllocated) + '</td>' +
       '<td class="sr-money">' + fmtMoney(sumSpent) + '</td>' +
@@ -4648,10 +4649,6 @@ document.addEventListener("change", function(e){
   } else if (t.matches("#budget-year-select")){
     ui.budgetYear = t.value;
     render();
-  } else if (t.matches("#proposed-budget-year-select")){
-    state.proposedBudget = state.proposedBudget || { categories: [] };
-    state.proposedBudget.fiscalYear = parseInt(t.value, 10);
-    saveState(); render();
   } else if (t.matches("#source-report-select")){
     ui.sourceReportSource = t.value;
     render();
