@@ -653,6 +653,23 @@ var DEFAULT_PROPOSED_BUDGET_CATEGORIES = [
   "Conferences", "Registrations/Memberships", "Miscellaneous"
 ];
 
+// Undo the short-lived per-year budgets: if the open budget is empty but a
+// budget was put away under another year, bring the fullest one back as the
+// open 2026–27 budget. Anything else stays in budgetsByYear untouched.
+function restoreStashedBudget(s){
+  var stash = s.budgetsByYear || {};
+  var cur = s.proposedBudget || { categories: [] };
+  if ((cur.categories || []).length) return;
+  var size = function(b){ return (b && b.categories || []).reduce(function(t, c){ return t + 1 + (c.subtopics || []).length; }, 0); };
+  var best = null;
+  Object.keys(stash).forEach(function(y){ if (size(stash[y]) && (!best || size(stash[y]) > size(stash[best]))) best = y; });
+  if (best === null) return;
+  var b = stash[best];
+  delete stash[best];
+  b.fiscalYear = 2026;
+  s.proposedBudget = b;
+  s.proposedBudgetSeeded = true;
+}
 function seedProposedBudgetIfNeeded(s){
   if (s.proposedBudgetSeeded) return s;
   s.proposedBudget = s.proposedBudget || { categories: [] };
@@ -772,6 +789,11 @@ function defaultState(){
     attendanceBoardIds: ["board-cs-educator", "board-ai-ambass", "board-summer"],
     mailingListBoardIds: ["board-newsletters"],
     proposedBudget: { categories: [] },
+    // Kept so nothing stored here is lost on save. Briefly (one release) other
+    // years' budgets were put away here; buildState moves them back.
+    budgetsByYear: {},
+    // Carry-over typed on the Source Report: { year: { source key: amount } }.
+    manualCarryOver: {},
     proposedBudgetSeeded: false,
     summerSubcategoriesSeeded: false,
     lineItemCategories: [],
@@ -863,6 +885,7 @@ function buildState(loaded){
   if (loaded && loaded.proposedBudgetSeeded === undefined){
     s.proposedBudgetSeeded = false;
   }
+  restoreStashedBudget(s);
   seedProposedBudgetIfNeeded(s);
   if (s.proposedBudget && typeof s.proposedBudget.fiscalYear !== "number"){
     // Existing proposed budgets were made for the year in progress; pin that
