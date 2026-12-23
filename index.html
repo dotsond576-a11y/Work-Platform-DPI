@@ -3312,13 +3312,12 @@ function sourceReportData(source){
   var programming = funds.reduce(function(t, f){ return t + (f.status === "Current" ? f.programming : 0); }, 0);
   var allocated = allocations.reduce(function(t, a){ return t + a.amount; }, 0);
   var carried = fy === null ? 0 : manualCarry(source, fy);
-  // Salaries (typed on the Source Report) count as spending; "All years" adds every year's.
+  // Salaries are typed on the Source Report and kept apart from Spent; "All years" adds every year's.
   var salaries = fy === null
     ? Object.keys(state.manualSalaries || {}).reduce(function(t, y){ return t + manualSalary(source, Number(y)); }, 0)
     : manualSalary(source, fy);
-  if (salaries) spending.push({ area: "Salaries", event: "Salaries", eventDate: "", general: fy === null ? "All years" : fiscalYearLabel(fy), company: "", cfoap: "", orderDate: "", amount: salaries });
   var spent = spending.reduce(function(t, x){ return t + x.amount; }, 0);
-  return { funds: funds, allocations: allocations, spending: spending, carried: carried, salaries: salaries, available: carried + awarded - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
+  return { funds: funds, allocations: allocations, spending: spending, carried: carried, salaries: salaries, available: carried + awarded - salaries - spent, awarded: awarded, pending: pending, programming: programming, programmingRemaining: programming - spent, allocated: allocated, spent: spent, remaining: includeAllocations ? allocated - spent : null };
 }
 
 // Allocations and spending that aren't linked to any funding source.
@@ -3442,10 +3441,10 @@ function sourceReportHTML(){
       '<th style="text-align:right;">Allocated (Budget)</th>' +
       '<th style="text-align:right;">Awarded (Current)</th>' +
       (showCarry ? '<th style="text-align:right;" title="Type the amount carried over from earlier years">Carried Over</th>' : '') +
-      (showCarry ? '<th style="text-align:right;" title="Type the salaries paid from this source; they count as spent">Salaries</th>' : '') +
-      '<th style="text-align:right;" title="Overview event line items' + (showCarry ? ' + salaries' : '') + ' (Budget-tab expenses are not included)">Spent</th>' +
+      (showCarry ? '<th style="text-align:right;" title="Type the salaries paid from this source; they are subtracted from Available">Salaries</th>' : '') +
+      '<th style="text-align:right;" title="Overview event line items (Budget-tab expenses and salaries are not included)">Spent</th>' +
       '<th style="text-align:right;" title="Allocated − spent">Remaining</th>' +
-      (showCarry ? '<th style="text-align:right;" title="Awarded + carried over − spent">Available</th>' : '') +
+      (showCarry ? '<th style="text-align:right;" title="Awarded + carried over − salaries − spent">Available</th>' : '') +
     '</tr></thead><tbody>';
     sources.forEach(function(n, idx){
       var d = sourceReportData(n);
@@ -3503,9 +3502,9 @@ function sourceReportHTML(){
     '<div class="sr-stat"><div class="sr-stat-label">Awarded (Current Funding)</div><div class="sr-stat-value">' + fmtMoney(d.awarded) + '</div></div>' +
     (yr ? '<div class="sr-stat"><div class="sr-stat-label">Carried over (type amount)</div><div class="sr-stat-value">' + tileBox("", d.carried, "Carried over") + '</div></div>' : '') +
     (yr ? '<div class="sr-stat"><div class="sr-stat-label">Salaries (type amount)</div><div class="sr-stat-value">' + tileBox("salaries", d.salaries, "Salaries") + '</div></div>' : '') +
-    '<div class="sr-stat"><div class="sr-stat-label">Spent (event line items' + (yr ? ' + salaries' : '') + ')</div><div class="sr-stat-value" id="sr-spent-single">' + fmtMoney(d.spent) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Spent (event line items)</div><div class="sr-stat-value" id="sr-spent-single">' + fmtMoney(d.spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining (allocated &minus; spent)</div><div class="sr-stat-value' + (d.remaining < 0 ? ' over' : '') + '" id="sr-rem-single">' + fmtRemaining(d.remaining) + '</div></div>' +
-    (yr ? '<div class="sr-stat"><div class="sr-stat-label">Available (awarded + carried over &minus; spent)</div><div class="sr-stat-value' + (d.available < 0 ? ' over' : '') + '" id="sr-avail-single">' + fmtMoney(d.available) + '</div></div>' : '') +
+    (yr ? '<div class="sr-stat"><div class="sr-stat-label">Available (awarded + carried over &minus; salaries &minus; spent)</div><div class="sr-stat-value' + (d.available < 0 ? ' over' : '') + '" id="sr-avail-single">' + fmtMoney(d.available) + '</div></div>' : '') +
   '</div>';
   }
   var shownName = isNone ? "any source" : selected;
@@ -3539,7 +3538,7 @@ function exportSourceReportCSV(){
   var rows, filename;
   if (!selected){
     rows = [["School year", selectedBudgetYear() === null ? "All years" : fiscalYearLabel(selectedBudgetYear())], [],
-      ["Funding Source", "Allocated (Budget)", "Awarded (Current)", "Carried Over", "Salaries", "Spent (Event Line Items + Salaries)", "Remaining", "Available"]];
+      ["Funding Source", "Allocated (Budget)", "Awarded (Current)", "Carried Over", "Salaries", "Spent (Event Line Items)", "Remaining", "Available"]];
     fundingSources().forEach(function(n){
       var d = sourceReportData(n);
       rows.push([n, d.allocated.toFixed(2), d.awarded.toFixed(2), d.carried.toFixed(2), d.salaries.toFixed(2), d.spent.toFixed(2), d.remaining === null ? "" : d.remaining.toFixed(2), d.available.toFixed(2)]);
