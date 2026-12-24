@@ -844,7 +844,7 @@ function ensureDefaults(loaded){
   return merged;
 }
 
-var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Administrator","Counselor","IT Admin","Industry Partner","University Partner","Other"];
+var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","Industry Partner","University Partner","Other"];
 /* Map free-text role values (from imports or old custom fields) onto the fixed options. */
 function normalizeRole(v){
   var raw = String(v === undefined || v === null ? "" : v).trim();
@@ -860,7 +860,8 @@ function normalizeRole(v){
   if (/counsel/.test(n)) return "Counselor";
   if (/\buniversity\b|\bcollege\b|\bprofessor\b|higher ed/.test(n)) return "University Partner";
   if (/admin|principal|superintendent|director|dean|coordinator/.test(n)) return "Administrator";
-  if (/teach|educator|instructor|faculty/.test(n)) return "Teacher";
+  if (/\binstructors?\b|\bfacilitators?\b|\btrainers?\b/.test(n)) return "Instructor";
+  if (/teach|educator|faculty/.test(n)) return "Teacher";
   return "Other";
 }
 function roleSelectHTML(attrs, value){
