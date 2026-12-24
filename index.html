@@ -358,7 +358,7 @@ td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-year-locked{display:inline-block;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;font-weight:600;font-size:13px;}
 table.sr-summary{table-layout:fixed;width:100%;}
 /* Funding tab: keep full CFOAP numbers and source names readable. */
-table.data-table input.fund-cfoap{min-width:185px;font-family:var(--font-mono);font-size:13px;}
+table.data-table input.fund-cfoap{min-width:215px;font-family:var(--font-mono);font-size:13px;}
 table.data-table td.fund-source-cell select{min-width:150px;}
 table.sr-summary th:first-child{width:22%;}
 /* Allocated (2nd column) is the plan, not money: shade it light grey. */
@@ -813,7 +813,7 @@ function defaultState(){
     lineItemAutoCategorizedSeeded: false,
     transportationCategorySeeded: false,
     attendedMigrated: true,
-    funding: { current: [], potential: [] },
+    funding: { current: [], potential: [], partner: [] },
     fundingSources: DEFAULT_FUNDING_SOURCES.slice()
   };
   s = seedProposedBudgetIfNeeded(s);
@@ -3083,6 +3083,56 @@ function fundingList(section){
   return state.funding[section];
 }
 
+// Partner grants: grants led by another organization that this team is part of.
+// Stored with the funding (state.funding.partner) but kept out of FUNDING_SECTIONS,
+// so they never count toward the Source Report or the Budget's Fund lists.
+function partnerGrants(){
+  state.funding = state.funding || { current: [], potential: [] };
+  state.funding.partner = state.funding.partner || [];
+  return state.funding.partner;
+}
+function partnerTotal(field){ return partnerGrants().reduce(function(t, g){ return t + (Number(g[field]) || 0); }, 0); }
+function partnerGrantsHTML(){
+  var list = partnerGrants();
+  var html = '<div class="funding-section">' +
+    '<div class="funding-section-header">' +
+      '<h3>Partner Grants</h3><span class="count">' + list.length + '</span>' +
+      '<span style="font-size:12.5px;color:var(--text-muted);margin-left:8px;">Grants led by another organization that you\'re on. Tracked here only; not counted in the Source Report.</span>' +
+      '<div class="grow" style="flex:1;"></div>' +
+      '<button class="btn btn-primary btn-sm" data-action="add-partner-grant">+ Add partner grant</button>' +
+    '</div>' +
+    '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
+      '<th>Grant Name</th><th>Lead Partner</th><th>Your Role</th><th>CFOAP</th>' +
+      '<th title="The part of the grant that comes to you">Amount</th>' +
+      '<th title="Salaries this grant pays for, e.g. teacher training">Salaries Covered</th>' +
+      '<th>What It Covers</th><th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
+    '</tr></thead><tbody>';
+  if (!list.length){
+    html += '<tr><td colspan="11" style="color:var(--text-faint);font-size:12.5px;padding:12px;">No partner grants yet.</td></tr>';
+  }
+  list.forEach(function(g){
+    var a = '" data-partner="' + g.id + '"';
+    html += '<tr>' +
+      '<td><input type="text" placeholder="Grant name" value="' + attr(g.name||"") + '" data-partner-field="name' + a + ' style="min-width:200px;"></td>' +
+      '<td><input type="text" placeholder="Organization" value="' + attr(g.leadPartner||"") + '" data-partner-field="leadPartner' + a + ' style="min-width:170px;"></td>' +
+      '<td><input type="text" placeholder="e.g. Co-PI" value="' + attr(g.role||"") + '" data-partner-field="role' + a + ' style="min-width:130px;"></td>' +
+      '<td><input type="text" class="fund-cfoap" placeholder="CFOAP" value="' + attr(g.cfoap||"") + '" title="' + attr(g.cfoap||"") + '" data-partner-field="cfoap' + a + '></td>' +
+      '<td><input type="number" step="0.01" value="' + (g.amount||0) + '" data-partner-field="amount' + a + '></td>' +
+      '<td><input type="number" step="0.01" min="0" value="' + (g.salaries||0) + '" data-partner-field="salaries' + a + '></td>' +
+      '<td><input type="text" placeholder="e.g. Teacher training salaries" value="' + attr(g.covers||"") + '" data-partner-field="covers' + a + ' style="min-width:210px;"></td>' +
+      '<td><input type="date" value="' + attr(g.startDate||"") + '" data-partner-field="startDate' + a + '></td>' +
+      '<td><input type="date" value="' + attr(g.endDate||"") + '" data-partner-field="endDate' + a + '></td>' +
+      '<td><input type="text" placeholder="Notes" value="' + attr(g.notes||"") + '" data-partner-field="notes' + a + ' style="min-width:200px;"></td>' +
+      '<td><button class="row-action" data-action="remove-partner-grant" data-partner="' + g.id + '" title="Remove partner grant">&times;</button></td>' +
+    '</tr>';
+  });
+  html += '</tbody><tfoot><tr><td colspan="4">Total</td>' +
+    '<td id="partner-total-amount">' + fmtMoney(partnerTotal("amount")) + '</td>' +
+    '<td id="partner-total-salaries">' + fmtMoney(partnerTotal("salaries")) + '</td>' +
+    '<td colspan="5"></td></tr></tfoot></table></div></div>';
+  return html;
+}
+
 function fundingTotal(section, field){
   field = field || "amount";
   return fundingList(section).reduce(function(sum, f){ return sum + (Number(f[field]) || 0); }, 0);
@@ -3218,7 +3268,7 @@ function fundingHTML(){
         '<td colspan="4"></td></tr>' +
       '</tfoot></table></div></div>';
   });
-  return html;
+  return html + partnerGrantsHTML();
 }
 
 /* ============================================================
@@ -4440,6 +4490,24 @@ var ACTIONS = {
       if (el) el.focus();
     }, 30);
   },
+  "add-partner-grant": function(){
+    var g = { id: uid(), name: "", leadPartner: "", role: "", cfoap: "", amount: 0, salaries: 0, covers: "", startDate: "", endDate: "", notes: "" };
+    partnerGrants().push(g);
+    saveState(); render();
+    setTimeout(function(){
+      var el = document.querySelector('[data-partner-field="name"][data-partner="' + g.id + '"]');
+      if (el) el.focus();
+    }, 30);
+  },
+  "remove-partner-grant": function(t){
+    var id = t.getAttribute("data-partner");
+    var g = partnerGrants().find(function(x){ return x.id === id; });
+    if (!g) return;
+    confirmModal('Delete "' + (g.name || "this partner grant") + '"? This can\'t be undone.', function(){
+      state.funding.partner = partnerGrants().filter(function(x){ return x.id !== id; });
+      saveState(); render();
+    }, { title: "Delete partner grant?" });
+  },
   "add-funding-source": function(){ addFundingSourceModal(function(){ render(); }); },
   "submit-add-funding-source": function(form){
     var name = (form.querySelector('[name="sourceName"]').value || "").trim();
@@ -4655,6 +4723,19 @@ document.addEventListener("input", function(e){
         var balTotalEl = document.getElementById("funding-balance-total");
         if (balTotalEl){ var bt = fundingTotal("current") - currentFundsSpentTotal(); balTotalEl.textContent = fmtMoney(bt); balTotalEl.style.color = bt < 0 ? "#DC2626" : ""; }
       }
+    }
+    saveState();
+  } else if (t.matches("[data-partner-field]")){
+    var pg = partnerGrants().find(function(x){ return x.id === t.getAttribute("data-partner"); });
+    if (pg){
+      var pgField = t.getAttribute("data-partner-field");
+      var pgNumeric = pgField === "amount" || pgField === "salaries";
+      pg[pgField] = pgNumeric ? (parseFloat(t.value) || 0) : t.value;
+      if (pgNumeric){
+        var pgTot = document.getElementById("partner-total-" + pgField);
+        if (pgTot) pgTot.textContent = fmtMoney(partnerTotal(pgField));
+      }
+      if (pgField === "cfoap") t.title = t.value;
     }
     saveState();
   } else if (t.matches("[data-carry-source]")){
