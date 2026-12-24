@@ -844,7 +844,7 @@ function ensureDefaults(loaded){
   return merged;
 }
 
-var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","Industry Partner","University Partner","Other"];
+var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","Industry Partner","Nonprofit Partner","University Partner","Other"];
 /* Map free-text role values (from imports or old custom fields) onto the fixed options. */
 function normalizeRole(v){
   var raw = String(v === undefined || v === null ? "" : v).trim();
@@ -853,6 +853,7 @@ function normalizeRole(v){
   for (var i = 0; i < ROLE_OPTIONS.length; i++){ if (ROLE_OPTIONS[i].toLowerCase() === n) return ROLE_OPTIONS[i]; }
   // Checked before the general rules below, which would read these as Teacher or Administrator.
   if (/\bpre ?service\b|student teach|teacher candidate|teaching candidate|intern teacher|teacher intern/.test(n)) return "Preservice Teacher";
+  if (/\bnon ?profits?\b|\bnot for profit\b|\bngo\b|community (based )?organi[sz]ation/.test(n)) return "Nonprofit Partner";
   if (/\bindustry\b|\bcorporate\b|\bcompany\b|\bemployer\b/.test(n)) return "Industry Partner";
   if (/\bcoach/.test(n)) return "Coach";
   if (/\bpara\b|paraprofessional|paraeducator|\baide\b|(teacher|teaching|instructional|classroom) assistant/.test(n)) return "Paraprofessional";
