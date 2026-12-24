@@ -844,17 +844,21 @@ function ensureDefaults(loaded){
   return merged;
 }
 
-var ROLE_OPTIONS = ["Teacher","Paraprofessional","Coach","Administrator","Counselor","IT Admin","Other"];
+var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Administrator","Counselor","IT Admin","Industry Partner","University Partner","Other"];
 /* Map free-text role values (from imports or old custom fields) onto the fixed options. */
 function normalizeRole(v){
   var raw = String(v === undefined || v === null ? "" : v).trim();
   if (!raw) return "";
   var n = raw.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   for (var i = 0; i < ROLE_OPTIONS.length; i++){ if (ROLE_OPTIONS[i].toLowerCase() === n) return ROLE_OPTIONS[i]; }
+  // Checked before the general rules below, which would read these as Teacher or Administrator.
+  if (/\bpre ?service\b|student teach|teacher candidate|teaching candidate|intern teacher|teacher intern/.test(n)) return "Preservice Teacher";
+  if (/\bindustry\b|\bcorporate\b|\bcompany\b|\bemployer\b/.test(n)) return "Industry Partner";
   if (/\bcoach/.test(n)) return "Coach";
   if (/\bpara\b|paraprofessional|paraeducator|\baide\b|(teacher|teaching|instructional|classroom) assistant/.test(n)) return "Paraprofessional";
   if (/\b(it|tech|technology|technician|network|systems?)\b/.test(n)) return "IT Admin";
   if (/counsel/.test(n)) return "Counselor";
+  if (/\buniversity\b|\bcollege\b|\bprofessor\b|higher ed/.test(n)) return "University Partner";
   if (/admin|principal|superintendent|director|dean|coordinator/.test(n)) return "Administrator";
   if (/teach|educator|instructor|faculty/.test(n)) return "Teacher";
   return "Other";
