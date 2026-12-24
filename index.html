@@ -357,6 +357,9 @@ td.sr-money{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
 .pb-subtopic-row{flex-wrap:wrap;}
 .pb-year-locked{display:inline-block;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;font-weight:600;font-size:13px;}
 table.sr-summary{table-layout:fixed;width:100%;}
+/* Funding tab: keep full CFOAP numbers and source names readable. */
+table.data-table input.fund-cfoap{min-width:185px;font-family:var(--font-mono);font-size:13px;}
+table.data-table td.fund-source-cell select{min-width:150px;}
 table.sr-summary th:first-child{width:22%;}
 /* Allocated (2nd column) is the plan, not money: shade it light grey. */
 table.sr-summary tbody td:nth-child(2), table.sr-summary tfoot td:nth-child(2){background:#F1F5F9;}
@@ -3178,9 +3181,9 @@ function fundingHTML(){
       var a = '" data-section="' + section + '" data-fund="' + fund.id + '"';
       html += '<tr>' +
         '<td><input type="text" placeholder="Fund name" value="' + attr(fund.name||"") + '" data-fund-field="name' + a + ' style="min-width:200px;"></td>' +
-        '<td>' + fundingSourceSelectHTML(fund.source, 'data-fund-field="source' + a, "—") + '</td>' +
+        '<td class="fund-source-cell">' + fundingSourceSelectHTML(fund.source, 'data-fund-field="source' + a, "—") + '</td>' +
         '<td><input type="date" value="' + attr(fund.applicationDate||"") + '" data-fund-field="applicationDate' + a + '></td>' +
-        '<td><input type="text" value="' + attr(fund.cfoap||"") + '" data-fund-field="cfoap' + a + '></td>' +
+        '<td><input type="text" class="fund-cfoap" placeholder="CFOAP" value="' + attr(fund.cfoap||"") + '" title="' + attr(fund.cfoap||"") + '" data-fund-field="cfoap' + a + '></td>' +
         '<td><input type="number" step="0.01" value="' + (fund.amount||0) + '" data-fund-field="amount' + a + '></td>' +
         '<td><input type="number" step="0.01" min="0" value="' + (fund.programming||0) + '" data-fund-field="programming' + a + '></td>' +
         '<td class="sr-money" id="fund-other-' + fund.id + '" style="white-space:nowrap;">' + fundOtherCellHTML(fund) + '</td>' +
