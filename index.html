@@ -366,6 +366,8 @@ table.sr-summary{table-layout:fixed;width:100%;}
 /* Funding tab: keep full CFOAP numbers and source names readable. */
 table.data-table input.fund-cfoap{min-width:215px;font-family:var(--font-mono);font-size:13px;}
 table.data-table td.fund-source-cell select{min-width:150px;}
+/* Role dropdown: fit the longest role names (e.g. City College Partner). */
+table.data-table select[data-field="role"]{min-width:205px;}
 table.sr-summary th:first-child{width:22%;}
 /* Allocated (2nd column) is the plan, not money: shade it light grey. */
 table.sr-summary tbody td:nth-child(2), table.sr-summary tfoot td:nth-child(2){background:#F1F5F9;}
@@ -844,7 +846,7 @@ function ensureDefaults(loaded){
   return merged;
 }
 
-var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","CPS Partner","Industry Partner","Nonprofit Partner","University Partner","DPI Staff","Other"];
+var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","CPS Partner","Industry Partner","Nonprofit Partner","City College Partner","University Partner","DPI Staff","Other"];
 /* Map free-text role values (from imports or old custom fields) onto the fixed options. */
 function normalizeRole(v){
   var raw = String(v === undefined || v === null ? "" : v).trim();
@@ -854,6 +856,8 @@ function normalizeRole(v){
   // Checked before the general rules below, which would read these as Teacher or Administrator.
   if (/\bpre ?service\b|student teach|teacher candidate|teaching candidate|intern teacher|teacher intern/.test(n)) return "Preservice Teacher";
   if (/\bdpi\b/.test(n)) return "DPI Staff";
+  // Before the University Partner rule, which would read "college" as a university.
+  if (/\bcity colleges?\b|\bccc\b/.test(n)) return "City College Partner";
   if (/\b(cps|chicago public schools?) (partner|central|office|network|district|staff)\b|\bcentral office\b/.test(n)) return "CPS Partner";
   if (/\bnon ?profits?\b|\bnot for profit\b|\bngo\b|community (based )?organi[sz]ation/.test(n)) return "Nonprofit Partner";
   if (/\bindustry\b|\bcorporate\b|\bcompany\b|\bemployer\b/.test(n)) return "Industry Partner";
@@ -2200,7 +2204,7 @@ function directoryTableHTML(){
   var picked = mergeSelection();
   html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
     '<th title="Tick people to merge into one entry" style="width:34px;">Merge</th>' +
-    tableHeaderCells() + '<th title="Sessions signed up for">Signed up</th><th title="Sessions actually attended">Attended</th><th></th>' +
+    tableHeaderCells() + '<th title="Sessions signed up for">Signed up</th><th title="Sessions actually attended">Attended</th><th title="View all sessions">View</th><th></th>' +
     '</tr></thead><tbody>';
   sortedParticipants(state.participants).forEach(function(p){
     var signedCount = state.events.filter(function(e){ return signedUpIds(e).indexOf(p.id) !== -1; }).length;
@@ -2209,6 +2213,7 @@ function directoryTableHTML(){
     html += '<tr data-search="' + attr(searchKey) + '"><td style="text-align:center;"><input type="checkbox" class="att-check merge-pick" data-id="' + p.id + '"' + (picked.indexOf(p.id) !== -1 ? ' checked' : '') + ' aria-label="Select ' + attr(fullName(p)) + ' to merge"></td>' + participantCells(p) +
       '<td style="text-align:center;"><button class="row-action" style="color:var(--blue-800);font-weight:700;font-family:var(--font-mono);" data-action="view-participant" data-id="' + p.id + '" title="View sessions">' + signedCount + '</button></td>' +
       '<td style="text-align:center;"><button class="row-action" style="color:var(--blue-800);font-weight:700;font-family:var(--font-mono);" data-action="view-participant" data-id="' + p.id + '" title="View sessions">' + attendedCount + '</button></td>' +
+      '<td style="text-align:center;"><button class="row-action" style="color:var(--blue-800);" data-action="view-participant" data-id="' + p.id + '" title="View all events attended">&#128065;</button></td>' +
       '<td><button class="row-action" data-action="delete-participant" data-id="' + p.id + '" title="Delete participant">&times;</button></td>' +
       '</tr>';
   });
