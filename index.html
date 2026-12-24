@@ -212,6 +212,12 @@ label{font-size:12.5px;font-weight:600;color:var(--text-muted);display:block;mar
   box-shadow:var(--shadow-md);
 }
 .modal.modal-wide{max-width:640px;}
+.modal.modal-wide.modal-xwide{max-width:980px;}
+.dup-group{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;}
+.dup-group table{width:100%;border-collapse:collapse;font-size:12.5px;}
+.dup-group th{text-align:left;font-weight:600;color:var(--text-muted);padding:4px 6px;border-bottom:1px solid var(--border);}
+.dup-group td{padding:5px 6px;border-bottom:1px solid #F1F5F9;vertical-align:middle;}
+.dup-group .dup-why{font-size:12px;color:var(--text-muted);}
 .modal-header{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border);}
 .modal-header h3{margin:0;font-family:var(--font-heading);font-size:17px;}
 .modal-close{border:none;background:none;font-size:20px;color:var(--text-faint);line-height:1;padding:4px;}
@@ -2063,6 +2069,8 @@ function attendanceViewHTML(){
       '</select>' +
     '</label>' +
     '<button class="btn" data-action="add-field">+ Add info field</button>' +
+    (ui.attendanceSession === "directory" ? '<button class="btn" data-action="find-duplicates" title="Find people listed more than once and merge them into one entry">Find duplicates</button>' : '') +
+    (ui.attendanceSession === "directory" ? '<button class="btn" id="merge-selected-btn" data-action="merge-selected"' + (mergeSelection().length < 2 ? ' disabled' : '') + ' title="Tick two or more people in the list, then merge them into one entry">Merge selected' + (mergeSelection().length ? ' (' + mergeSelection().length + ')' : '') + '</button>' : '') +
     (ui.attendanceSession === "directory" ? '<button class="btn" data-action="export-participants">Export participants</button>' : '') +
     '<button class="btn" data-action="export-all-attendance">Download all attendance</button>' +
     '<button class="btn btn-secondary" data-action="import-file">Import spreadsheet</button>' +
@@ -2179,14 +2187,16 @@ function directoryTableHTML(){
   var html = '<div class="field" style="max-width:340px;">' +
     '<input type="text" id="participant-search" placeholder="Look up a participant by name, school, or email&hellip;" value="' + attr(ui.participantSearch||"") + '">' +
   '</div>';
+  var picked = mergeSelection();
   html += '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
+    '<th title="Tick people to merge into one entry" style="width:34px;">Merge</th>' +
     tableHeaderCells() + '<th title="Sessions signed up for">Signed up</th><th title="Sessions actually attended">Attended</th><th></th>' +
     '</tr></thead><tbody>';
   sortedParticipants(state.participants).forEach(function(p){
     var signedCount = state.events.filter(function(e){ return signedUpIds(e).indexOf(p.id) !== -1; }).length;
     var attendedCount = state.events.filter(function(e){ return didAttend(e, p.id); }).length;
     var searchKey = (fullName(p) + " " + (p.school||"") + " " + (p.email||"")).toLowerCase();
-    html += '<tr data-search="' + attr(searchKey) + '">' + participantCells(p) +
+    html += '<tr data-search="' + attr(searchKey) + '"><td style="text-align:center;"><input type="checkbox" class="att-check merge-pick" data-id="' + p.id + '"' + (picked.indexOf(p.id) !== -1 ? ' checked' : '') + ' aria-label="Select ' + attr(fullName(p)) + ' to merge"></td>' + participantCells(p) +
       '<td style="text-align:center;"><button class="row-action" style="color:var(--blue-800);font-weight:700;font-family:var(--font-mono);" data-action="view-participant" data-id="' + p.id + '" title="View sessions">' + signedCount + '</button></td>' +
       '<td style="text-align:center;"><button class="row-action" style="color:var(--blue-800);font-weight:700;font-family:var(--font-mono);" data-action="view-participant" data-id="' + p.id + '" title="View sessions">' + attendedCount + '</button></td>' +
       '<td><button class="row-action" data-action="delete-participant" data-id="' + p.id + '" title="Delete participant">&times;</button></td>' +
@@ -2208,6 +2218,111 @@ function wireDirectorySearch(){
   }
   input.addEventListener("input", applyFilter);
   applyFilter();
+}
+
+/* ---------- Merging duplicate participants ---------- */
+function mergeSelection(){
+  ui.mergeSelection = (ui.mergeSelection || []).filter(function(id){ return !!participantById(id); });
+  return ui.mergeSelection;
+}
+function dupNameKey(p){ return ((p.firstName || "") + " " + (p.lastName || "")).toLowerCase().replace(/[^a-z0-9]+/g, ""); }
+// Groups of people who share an email, an IEIN, or the same first + last name.
+function findDuplicateGroups(){
+  var parent = {};
+  function find(x){ while (parent[x] !== x){ parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+  function join(a, b){ a = find(a); b = find(b); if (a !== b) parent[b] = a; }
+  var seen = { email: {}, iein: {}, name: {} };
+  state.participants.forEach(function(p){
+    parent[p.id] = p.id;
+    var keys = { email: (p.email || "").trim().toLowerCase(), iein: (p.iein || "").trim().toLowerCase(), name: dupNameKey(p) };
+    Object.keys(keys).forEach(function(k){
+      var v = keys[k];
+      if (!v) return;
+      if (seen[k][v]) join(seen[k][v], p.id); else seen[k][v] = p.id;
+    });
+  });
+  var groups = {};
+  state.participants.forEach(function(p){ var r = find(p.id); (groups[r] = groups[r] || []).push(p.id); });
+  return Object.keys(groups).map(function(k){ return groups[k]; }).filter(function(g){ return g.length > 1; })
+    .sort(function(a, b){ return fullName(participantById(a[0])).localeCompare(fullName(participantById(b[0]))); });
+}
+function participantSessionCounts(id){
+  var signed = 0, went = 0;
+  state.events.forEach(function(e){ if (signedUpIds(e).indexOf(id) !== -1){ signed++; if (didAttend(e, id)) went++; } });
+  return { signed: signed, attended: went };
+}
+// Default record to keep: most sessions, then most details filled in.
+function bestKeepId(ids){
+  function score(id){
+    var p = participantById(id), c = participantSessionCounts(id);
+    var filled = ["firstName","lastName","school","email","iein","role"].filter(function(f){ return (p[f] || "").toString().trim(); }).length;
+    return c.signed * 100 + filled;
+  }
+  return ids.slice().sort(function(a, b){ return score(b) - score(a); })[0];
+}
+function dupReason(ids){
+  var ps = ids.map(participantById), why = [];
+  function same(fn){ var v = ps.map(fn).filter(Boolean); return v.length > 1 && v.some(function(x, i){ return v.indexOf(x) !== i; }); }
+  if (same(function(p){ return (p.email || "").trim().toLowerCase(); })) why.push("same email");
+  if (same(function(p){ return (p.iein || "").trim().toLowerCase(); })) why.push("same IEIN");
+  if (same(dupNameKey)) why.push("same name");
+  return why.length ? why.join(", ") : "selected by you";
+}
+function mergeGroupHTML(ids, gi){
+  var keep = bestKeepId(ids);
+  var html = '<div class="dup-group" data-dup-group="' + gi + '">' +
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><b>' + esc(fullName(participantById(keep))) + '</b><span class="dup-why">' + esc(dupReason(ids)) + '</span>' +
+      '<div style="flex:1;"></div>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="merge-group" data-group="' + gi + '">Merge into one</button></div>' +
+    '<table><thead><tr><th title="Untick anyone who is a different person">Include</th><th title="The entry to keep; blank details are filled in from the others">Keep</th><th>Name</th><th>School</th><th>Email</th><th>IEIN</th><th>Role</th><th>Signed up / attended</th></tr></thead><tbody>';
+  ids.forEach(function(id){
+    var p = participantById(id), c = participantSessionCounts(id);
+    html += '<tr><td><input type="checkbox" class="dup-include" data-id="' + id + '" checked></td>' +
+      '<td><input type="radio" name="dup-keep-' + gi + '" class="dup-keep" value="' + id + '"' + (id === keep ? ' checked' : '') + '></td>' +
+      '<td>' + esc(fullName(p)) + '</td><td>' + esc(p.school || "") + '</td><td>' + esc(p.email || "") + '</td><td>' + esc(p.iein || "") + '</td><td>' + esc(p.role || "") + '</td>' +
+      '<td>' + c.signed + ' / ' + c.attended + '</td></tr>';
+  });
+  return html + '</tbody></table></div>';
+}
+function mergeModalHTML(groups, title, intro){
+  ui.dupGroups = groups;
+  var html = '<div class="modal-header"><h3>' + esc(title) + '</h3><button type="button" class="modal-close" data-action="close-modal">&times;</button></div><div class="modal-body">';
+  if (!groups.length){
+    html += '<div class="empty-note">No duplicates found. Everyone has a different name, email and IEIN. If someone is listed under two spellings, tick both in the list and use <b>Merge selected</b>.</div>';
+  } else {
+    html += '<p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">' + intro + '</p>';
+    html += '<div style="max-height:60vh;overflow-y:auto;">' + groups.map(mergeGroupHTML).join("") + '</div>';
+  }
+  return html + '</div><div class="modal-footer"><button type="button" class="btn" data-action="close-modal">Close</button></div>';
+}
+function openMergeModal(groups, title){
+  openModal(mergeModalHTML(groups, title, 'Each box is one person listed more than once. Pick the entry to <b>Keep</b>; its blank details are filled in from the others, and all sessions and attendance move to it. Untick anyone who is actually a different person.'), true);
+  var m = document.querySelector("#modal-root .modal"); if (m) m.classList.add("modal-xwide");
+}
+// Merge `others` into `keepId`: fill blank details, move sessions/attendance, delete the extras.
+function mergeParticipants(keepId, others){
+  var keep = participantById(keepId);
+  if (!keep) return;
+  others = others.filter(function(id){ return id !== keepId && participantById(id); });
+  others.forEach(function(id){
+    var o = participantById(id);
+    ["firstName","lastName","school","email","iein","role"].forEach(function(f){
+      if (!(keep[f] || "").toString().trim() && (o[f] || "").toString().trim()) keep[f] = o[f];
+    });
+    keep.custom = keep.custom || {};
+    Object.keys(o.custom || {}).forEach(function(k){ if (!keep.custom[k] && o.custom[k]) keep.custom[k] = o.custom[k]; });
+  });
+  function remap(list){
+    var out = [];
+    (list || []).forEach(function(id){ var n = others.indexOf(id) !== -1 ? keepId : id; if (out.indexOf(n) === -1) out.push(n); });
+    return out;
+  }
+  state.events.forEach(function(e){
+    if (e.attendeeIds) e.attendeeIds = remap(e.attendeeIds);
+    if (e.attendedIds) e.attendedIds = remap(e.attendedIds);
+  });
+  state.participants = state.participants.filter(function(p){ return others.indexOf(p.id) === -1; });
+  ui.mergeSelection = (ui.mergeSelection || []).filter(function(id){ return others.indexOf(id) === -1; });
 }
 
 function participantDetailModalHTML(participantId){
@@ -4236,6 +4351,32 @@ var ACTIONS = {
       saveState(); render();
     }, { title: "Remove participant?" });
   },
+  "find-duplicates": function(){ openMergeModal(findDuplicateGroups(), "Find duplicates"); },
+  "merge-selected": function(){
+    var ids = mergeSelection();
+    if (ids.length < 2) return;
+    openMergeModal([ids.slice()], "Merge selected people");
+  },
+  "merge-group": function(t){
+    var gi = t.getAttribute("data-group");
+    var box = document.querySelector('[data-dup-group="' + gi + '"]');
+    if (!box) return;
+    var ids = [].slice.call(box.querySelectorAll(".dup-include:checked")).map(function(c){ return c.getAttribute("data-id"); });
+    var keepEl = box.querySelector(".dup-keep:checked");
+    var keepId = keepEl ? keepEl.value : null;
+    if (!keepId || ids.indexOf(keepId) === -1){ alert("Pick an entry to keep that is also ticked under Include."); return; }
+    if (ids.length < 2){ alert("Tick at least two entries to merge."); return; }
+    var keepName = fullName(participantById(keepId));
+    var others = ids.filter(function(id){ return id !== keepId; });
+    var fromSelection = (ui.dupGroups || []).length === 1 && ui.mergeSelection && ui.mergeSelection.length >= 2 && ui.dupGroups[0].every(function(id){ return ui.mergeSelection.indexOf(id) !== -1; });
+    confirmModal('Merge ' + ids.length + ' entries into "' + keepName + '"? Their sessions and attendance move to this one entry and the other ' + (others.length === 1 ? 'entry is' : others.length + ' entries are') + ' removed. This can\'t be undone.', function(){
+      mergeParticipants(keepId, others);
+      saveState(); render();
+      if (fromSelection){ ui.mergeSelection = []; render(); return; }
+      var left = findDuplicateGroups();
+      if (left.length) openMergeModal(left, "Find duplicates");
+    }, { title: "Merge into one entry?", confirmLabel: "Merge" });
+  },
   "view-participant": function(t){ openModal(participantDetailModalHTML(t.getAttribute("data-id")), true); },
   "goto-session": function(t){ ui.attendanceSession = t.getAttribute("data-id"); closeModal(); render(); },
   "add-field": function(){ openModal(addFieldModalHTML()); },
@@ -4801,6 +4942,14 @@ document.addEventListener("input", function(e){
 });
 document.addEventListener("change", function(e){
   var t = e.target;
+  if (t.matches("input.merge-pick")){
+    var sel = mergeSelection(), mid = t.getAttribute("data-id");
+    if (t.checked){ if (sel.indexOf(mid) === -1) sel.push(mid); }
+    else ui.mergeSelection = sel.filter(function(x){ return x !== mid; });
+    var mb = document.getElementById("merge-selected-btn");
+    if (mb){ var n = mergeSelection().length; mb.disabled = n < 2; mb.textContent = "Merge selected" + (n ? " (" + n + ")" : ""); }
+    return;
+  }
   if (t.matches("#event-form select[name='boardId']")){
     var wrap = document.getElementById("subcat-wrap");
     if (wrap) wrap.innerHTML = subcategoryFieldHTML(boardById(t.value), null);
