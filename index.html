@@ -2871,7 +2871,7 @@ function budgetChartsHTML(){
     '</select>' +
   '</div>';
 
-  var pbSection = budgetVsSpentHTML();
+  var pbSection = budgetVsSpentHTML() + sourceDonutHTML();
   html = pbSection + '<h3 style="margin:8px 0 10px;font-family:var(--font-heading);font-size:16px;color:var(--blue-800);">Event spending</h3>' + html;
   var hasData = events.some(function(e){ return (e.budgetItems||[]).length; });
   if (!hasData){
@@ -2880,7 +2880,6 @@ function budgetChartsHTML(){
   }
   var titleSuffix = selectedGroup ? " — " + esc(selectedGroup.label) : "";
   html += '<div class="chart-card"><h4>Total Cost by Event' + titleSuffix + '</h4>' + barChartSVG(events) + '</div>';
-  html += '<div class="chart-card"><h4>Total Cost by Funds' + titleSuffix + '</h4>' + donutChartSVG(events) + '</div>';
   return html;
 }
 
@@ -3041,40 +3040,55 @@ function barChartSVG(events){
   return svg;
 }
 
-function donutChartSVG(events){
-  var totals = {};
-  events.forEach(function(e){
-    (e.budgetItems||[]).forEach(function(item){
-      var fund = (item.funds || "").trim() || "Unspecified";
-      totals[fund] = (totals[fund] || 0) + budgetItemTotals(item).totalCost;
-    });
+/* ---- Total by funding source (donut) ----
+   Same figures as the Source Report (Spending-tab allocations or expenses,
+   by each subtopic's fund's source, for the selected school year). Colors
+   follow each source's place in the Funding Sources list, so switching
+   between Allocated and Spending never repaints a source. */
+var SOURCE_SERIES = ["#257de0","#f47230","#00b894","#f2a600","#ee7fac","#008a17","#6a4ce2","#ec4647"];
+var SOURCE_OTHER = "#94A3B8";
+function sourceDonutHTML(){
+  var measure = ui.sourceDonutMeasure === "spent" ? "spent" : "allocated";
+  var noun = measure === "spent" ? "Spending" : "Allocated";
+  var slices = [];
+  var other = 0;
+  fundingSources().forEach(function(n, i){
+    var v = sourceReportData(n)[measure] || 0;
+    if (i < SOURCE_SERIES.length) slices.push({ name: n, value: v, color: SOURCE_SERIES[i] });
+    else other += v;
   });
-  var cats = Object.keys(totals).filter(function(c){ return totals[c] > 0; }).sort(function(a,b){ return totals[b]-totals[a]; });
-  if (!cats.length) return emptyState("No cost data yet.", "");
-  var grand = cats.reduce(function(s,c){ return s + totals[c]; }, 0);
-  var r = 80, cx = 110, cy = 110, circumference = 2 * Math.PI * r, strokeW = 34;
+  if (other) slices.push({ name: "Other sources", value: other, color: SOURCE_OTHER });
+  var un = sourceUnassignedData()[measure] || 0;
+  if (un) slices.push({ name: "No funding source", value: un, color: "#CBD5E1" });
+  slices = slices.filter(function(sl){ return sl.value > 0; });
+  var toggle = '<div class="bva-toggle" role="group" aria-label="Show allocated or spending" style="display:inline-flex;gap:4px;margin-bottom:12px;">' +
+    [["allocated","Allocated"],["spent","Spending"]].map(function(m){
+      var on = m[0] === measure;
+      return '<button type="button" class="btn btn-sm' + (on ? ' btn-primary' : '') + '" aria-pressed="' + on + '" data-action="source-donut-measure" data-measure="' + m[0] + '">' + m[1] + '</button>';
+    }).join("") + '</div>';
+  var yr = selectedBudgetYear();
+  var html = '<div class="chart-card"><h4>Total by Funding Source' + (yr !== null ? ' &mdash; ' + fiscalYearLabel(yr) : '') + '</h4>' +
+    '<div style="font-size:12px;color:var(--text-muted);margin:-4px 0 10px;">From the Spending tab, matching the Source Report. Allocated = subtopic amounts; Spending = recorded expenses.</div>' + toggle;
+  if (!slices.length) return html + emptyState("No " + noun.toLowerCase() + " yet.", "Pick a Fund on Spending-tab subtopics to see totals by source.") + '</div>';
+  var grand = slices.reduce(function(t, sl){ return t + sl.value; }, 0);
+  var r = 80, cx = 110, cy = 110, C = 2 * Math.PI * r, strokeW = 34, gap = slices.length > 1 ? 2 : 0;
   var offset = 0;
-  var svg = '<svg viewBox="0 0 220 220" style="width:220px;height:220px;flex-shrink:0;">' +
-    '<g transform="rotate(-90 110 110)">';
-  cats.forEach(function(cat, i){
-    var frac = totals[cat] / grand;
-    var dash = frac * circumference;
-    var color = CATEGORY_PALETTE[i % CATEGORY_PALETTE.length];
-    svg += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="' + strokeW + '" ' +
-      'stroke-dasharray="' + dash + ' ' + (circumference-dash) + '" stroke-dashoffset="' + (-offset) + '"/>';
+  var svg = '<svg viewBox="0 0 220 220" role="img" aria-label="' + attr(noun + " by funding source") + '" style="width:220px;height:220px;flex-shrink:0;"><g transform="rotate(-90 110 110)">';
+  slices.forEach(function(sl){
+    var dash = sl.value / grand * C;
+    var drawn = Math.max(dash - gap, 0.5);
+    svg += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + sl.color + '" stroke-width="' + strokeW + '" stroke-dasharray="' + drawn + ' ' + (C - drawn) + '" stroke-dashoffset="' + (-offset) + '"><title>' + esc(sl.name + ": " + fmtMoney(sl.value) + " (" + Math.round(sl.value / grand * 100) + "%)") + '</title></circle>';
     offset += dash;
   });
   svg += '</g>';
-  svg += '<text x="110" y="104" text-anchor="middle" font-size="12" fill="#64748B" font-family="JetBrains Mono, monospace">TOTAL</text>';
-  svg += '<text x="110" y="126" text-anchor="middle" font-size="17" font-weight="700" fill="#1A202C" font-family="Sora, sans-serif">' + fmtMoney(grand) + '</text>';
-  svg += '</svg>';
+  svg += '<text x="110" y="104" text-anchor="middle" font-size="12" fill="#64748B" font-family="JetBrains Mono, monospace">' + noun.toUpperCase() + '</text>';
+  svg += '<text x="110" y="126" text-anchor="middle" font-size="17" font-weight="700" fill="#1A202C" font-family="Sora, sans-serif">' + fmtMoney(grand) + '</text></svg>';
   var legend = '<div class="legend">';
-  cats.forEach(function(cat, i){
-    var pct = Math.round((totals[cat] / grand) * 100);
-    legend += '<div class="legend-item"><span class="legend-swatch" style="background:' + CATEGORY_PALETTE[i % CATEGORY_PALETTE.length] + '"></span>' + esc(cat) + ' &mdash; ' + fmtMoney(totals[cat]) + ' (' + pct + '%)</div>';
+  slices.forEach(function(sl){
+    legend += '<div class="legend-item"><span class="legend-swatch" style="background:' + sl.color + '"></span>' + esc(sl.name) + ' &mdash; ' + fmtMoney(sl.value) + ' (' + Math.round(sl.value / grand * 100) + '%)</div>';
   });
   legend += '</div>';
-  return '<div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap;">' + svg + '<div style="flex:1;min-width:200px;">' + legend + '</div></div>';
+  return html + '<div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap;">' + svg + '<div style="flex:1;min-width:200px;">' + legend + '</div></div></div>';
 }
 
 /* ============================================================
@@ -4563,6 +4577,7 @@ var ACTIONS = {
   "export-mailinglist": function(){ exportMailingListCSV(); },
 
   "budget-tab": function(t){ ui.budgetTab = t.getAttribute("data-tab"); render(); },
+  "source-donut-measure": function(t){ ui.sourceDonutMeasure = t.getAttribute("data-measure"); render(); },
   "budget-detail": function(t){ ui.budgetTab = "detail"; ui.budgetDetailId = t.getAttribute("data-id"); render(); },
   "add-budget-row": function(t){
     var ev = eventById(t.getAttribute("data-event"));
