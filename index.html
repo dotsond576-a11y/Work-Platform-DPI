@@ -3267,36 +3267,15 @@ function fundingTotal(section, field){
   field = field || "amount";
   return fundingList(section).reduce(function(sum, f){ return sum + (Number(f[field]) || 0); }, 0);
 }
-// Allocated = the Spending tab's subtopic amounts that use this fund, plus
-// Overview event line items charged to its source (see lineItemFundId). (The old typed
+// Allocated = the Spending tab's subtopic amounts that use this fund, so it
+// always matches the Spending tab and the Source Report. (The old typed
 // "Programming" amounts stay saved on each fund but are no longer shown.)
 function fundAllocated(fundId){
   var t = 0;
   ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
     (cat.subtopics || []).forEach(function(sub){ if (sub.fundId && sub.fundId === fundId) t += Number(sub.amount) || 0; });
   });
-  (state.events || []).forEach(function(ev){
-    (ev.budgetItems || []).forEach(function(item){
-      if (item.funds && lineItemFundId(item, ev) === fundId) t += budgetItemTotals(item).totalCost || 0;
-    });
-  });
   return t;
-}
-// Event line items name a funding source, not a fund. Credit the source's
-// current fund whose dates cover the event (no dates = always open); if
-// several do, the one that started most recently; if none do but the source
-// has only one current fund, that one. Otherwise no fund (still counted by
-// source on the Source Report).
-function lineItemFundId(item, ev){
-  var funds = fundingList("current").filter(function(f){ return f.source && sameSource(f.source, item.funds); });
-  if (!funds.length) return null;
-  var d = (ev && ev.date) || "";
-  var covering = d ? funds.filter(function(f){ return (!f.startDate || f.startDate <= d) && (!f.endDate || f.endDate >= d); }) : [];
-  if (covering.length){
-    covering.sort(function(a, b){ return (b.startDate || "").localeCompare(a.startDate || ""); });
-    return covering[0].id;
-  }
-  return funds.length === 1 ? funds[0].id : null;
 }
 function sectionAllocated(section){ return fundingList(section).reduce(function(t, f){ return t + fundAllocated(f.id); }, 0); }
 // The part of a fund not yet allocated on the Spending tab.
@@ -3381,7 +3360,7 @@ function fundingHTML(){
         '<button class="btn btn-primary btn-sm" data-action="add-fund" data-section="' + section + '">+ Add fund</button>' +
       '</div>' +
       '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Spending-tab subtopics that use this fund, plus Overview event costs charged to its source (updates automatically)">Allocated</th><th title="Amount minus Allocated">Unallocated</th>' +
+        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Spending-tab subtopics that use this fund (updates automatically)">Allocated</th><th title="Amount minus Allocated">Unallocated</th>' +
         (section === "current" ? '<th title="Expenses charged to this fund on the Spending tab">Spending</th><th title="Amount minus Spending">Balance</th>' : '') +
         '<th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
       '</tr></thead><tbody>';
@@ -3397,7 +3376,7 @@ function fundingHTML(){
         '<td><input type="date" value="' + attr(fund.applicationDate||"") + '" data-fund-field="applicationDate' + a + '></td>' +
         '<td><input type="text" class="fund-cfoap" placeholder="CFOAP" value="' + attr(fund.cfoap||"") + '" title="' + attr(fund.cfoap||"") + '" data-fund-field="cfoap' + a + '></td>' +
         '<td><input type="number" step="0.01" value="' + (fund.amount||0) + '" data-fund-field="amount' + a + '></td>' +
-        '<td class="sr-money" style="white-space:nowrap;background:#F1F5F9;" title="From the Spending tab and Overview event costs">' + fmtMoney(fundAllocated(fund.id)) + '</td>' +
+        '<td class="sr-money" style="white-space:nowrap;background:#F1F5F9;" title="From the Spending tab">' + fmtMoney(fundAllocated(fund.id)) + '</td>' +
         '<td class="sr-money" id="fund-other-' + fund.id + '" style="white-space:nowrap;">' + fundOtherCellHTML(fund) + '</td>' +
         (section === "current" ? (function(){
           var n = fundExpenses(fund.id).length, open = !!(ui.fundExpensesOpen && ui.fundExpensesOpen[fund.id]);
@@ -3507,21 +3486,11 @@ function sourceReportData(source){
       var subFund = fundById(sub.fundId);
       if (!sameSource(subFund ? subFund.source : "", source)) return;
       allocations.push({ category: cat.name || "", subtopic: sub.name || "", amount: Number(sub.amount) || 0 });
-      // Spending = expenses recorded on the Spending tab. Overview event line items
-      // are planned costs, so they count as Allocated (below), not Spending.
+      // Spent = expenses recorded on the Budget tab. Overview event line items are
+      // planned costs, so they are not counted as spent.
       (sub.expenses || []).forEach(function(x){
         spending.push({ area: "Budget: " + (cat.name || "Uncategorized"), event: x.description || "", eventDate: x.date || "", general: sub.name || "", company: x.vendor || "", cfoap: subFund ? (subFund.cfoap || "") : "", orderDate: x.date || "", amount: Number(x.amount) || 0 });
       });
-    });
-  });
-  // Event line items on the Overview are planned costs for the source in their
-  // Funds column, so they add to Allocated (by the event's school year).
-  sortedEvents().filter(eventInBudgetYear).forEach(function(ev){
-    (ev.budgetItems || []).forEach(function(item){
-      if (!sameSource(item.funds, source)) return;
-      var amt = budgetItemTotals(item).totalCost;
-      if (!amt) return;
-      allocations.push({ category: "Event: " + ((boardById(ev.boardId) || {}).name || "Other"), subtopic: (ev.title || "Event") + (item.general ? " \u2014 " + item.general : ""), amount: amt });
     });
   });
   var funds = [];
@@ -3686,7 +3655,7 @@ function sourceReportHTML(){
     // show them so the report still adds up to the Budget and Overview totals.
     var un = sourceUnassignedData();
     if (un.allocated || un.spent){
-      html += '<tr class="sr-unassigned" title="Spending-tab subtopics whose Fund is none or has no funding source, and Overview event costs with no Funds picked. Pick one to count them toward a source.">' +
+      html += '<tr class="sr-unassigned" title="Budget subtopics whose Fund is none or has no funding source. Pick a Fund on the Spending tab to count them toward a source.">' +
         '<td><a href="#" data-action="open-source-report" data-name="' + attr(UNASSIGNED_SOURCE) + '" style="font-style:italic;color:var(--text-muted);text-decoration:none;">No funding source</a></td>' +
         '<td class="sr-money">' + fmtMoney(un.allocated) + '</td><td class="sr-money">&mdash;</td>' +
         (showCarry ? '<td></td><td></td>' : '') +
@@ -3708,7 +3677,7 @@ function sourceReportHTML(){
   var d = isNone ? sourceUnassignedData() : sourceReportData(selected);
   var yr = selectedBudgetYear() !== null;
   if (isNone){
-    html += '<div class="pb-empty-note" style="margin-bottom:12px;">These Spending-tab subtopics have no <b>Fund</b> (or their fund has no funding source on the Funding tab), and these Overview event costs have no <b>Funds</b> picked, so they don\'t count toward any source. Pick one to move them.</div>' +
+    html += '<div class="pb-empty-note" style="margin-bottom:12px;">These Budget subtopics have no <b>Fund</b>, or their fund has no funding source on the Funding tab, so they don\'t count toward any source. Pick a Fund on the Spending tab (or set the fund\'s source on the Funding tab) to move them.</div>' +
       '<div class="sr-stats">' +
         '<div class="sr-stat"><div class="sr-stat-label">Allocated (Budget)</div><div class="sr-stat-value">' + fmtMoney(d.allocated) + '</div></div>' +
         '<div class="sr-stat"><div class="sr-stat-label">Spending</div><div class="sr-stat-value">' + fmtMoney(d.spent) + '</div></div>' +
