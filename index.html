@@ -2908,12 +2908,15 @@ function budgetVsSpentHTML(){
 }
 
 function categoryBulletSVG(cats){
-  var rows = cats.map(function(c){ return { name: c.name || "Untitled category", proposed: proposedCategoryTotal(c), spent: categorySpent(c) }; });
+  return bulletRowsSVG(cats.map(function(c){ return { name: c.name || "Untitled category", proposed: proposedCategoryTotal(c), spent: categorySpent(c) }; }), "Spending versus allocated amount for each budget category");
+}
+function bulletRowsSVG(rows, ariaLabel, trackColor){
+  var track = trackColor || BVA_TRACK;
   var w = 760, rowH = 40, padT = 6, labelW = 190, barX = labelW + 10, barW = 360, valueX = barX + barW + 14;
   var h = padT * 2 + rows.length * rowH;
   var max = Math.max.apply(null, rows.map(function(r){ return Math.max(r.proposed, r.spent); }).concat([1]));
   var sx = function(v){ return v / max * barW; };
-  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Spending versus allocated amount for each budget category" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + attr(ariaLabel) + '" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
   rows.forEach(function(r, i){
     var y = padT + i * rowH, by = y + 12, bh = 14;
     var over = r.spent - r.proposed;
@@ -2922,7 +2925,7 @@ function categoryBulletSVG(cats){
     svg += '<g><title>' + esc(tip) + '</title>';
     svg += '<rect x="0" y="' + y + '" width="' + w + '" height="' + rowH + '" fill="transparent"/>';
     svg += '<text x="' + labelW + '" y="' + (by + 11) + '" font-size="12.5" fill="#1A202C" text-anchor="end">' + esc(label) + '</text>';
-    if (r.proposed > 0) svg += '<rect x="' + barX + '" y="' + by + '" width="' + sx(r.proposed) + '" height="' + bh + '" rx="4" fill="' + BVA_TRACK + '"/>';
+    if (r.proposed > 0) svg += '<rect x="' + barX + '" y="' + by + '" width="' + sx(r.proposed) + '" height="' + bh + '" rx="4" fill="' + track + '"/>';
     var within = Math.min(r.spent, r.proposed);
     if (within > 0) svg += '<rect x="' + barX + '" y="' + by + '" width="' + Math.max(sx(within), 2) + '" height="' + bh + '" rx="4" fill="' + BVA_SPENT + '"/>';
     if (over > 0){
@@ -3598,6 +3601,61 @@ function srGroupsHTML(key, rows, groupOf, headers, cellsOf){
   }).join("");
 }
 
+/* ---- How each funding source is being used ----
+   One bar per source, drawn to a shared scale of Total Funds (awarded +
+   carried over): Spending, then Allocated not yet spent, then Unallocated.
+   Anything planned or spent beyond Total Funds shows red past the bar. */
+var SRC_ALLOC = "#5B7DB1";
+function sourceUsageRow(name, d){
+  var total = Math.max(d.total || 0, 0), spent = Math.max(d.spent || 0, 0), alloc = Math.max(d.allocated || 0, 0);
+  var used = Math.max(spent, alloc);
+  return { name: name, total: total, spent: spent, allocated: alloc, planned: Math.max(alloc - spent, 0),
+    unallocated: Math.max(total - used, 0), over: Math.max(used - total, 0) };
+}
+function sourceUsageLegendHTML(){
+  return '<div class="bva-legend"><span><i style="background:' + BVA_SPENT + '"></i>Spending</span>' +
+    '<span><i style="background:' + SRC_ALLOC + '"></i>Allocated (not yet spent)</span>' +
+    '<span><i style="background:' + BVA_TRACK + ';outline:1px solid #CBD5E1;"></i>Unallocated</span>' +
+    '<span><i style="background:' + BVA_OVER + '"></i>More than total funds</span></div>';
+}
+function sourceUsageSVG(rows){
+  var w = 900, rowH = 44, padT = 6, labelW = 170, barX = labelW + 12, barW = 330, valueX = barX + barW + 16;
+  var h = padT * 2 + rows.length * rowH;
+  var max = Math.max.apply(null, rows.map(function(r){ return r.total + r.over; }).concat([1]));
+  var sx = function(v){ return v / max * barW; };
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Spending, allocated and unallocated money for each funding source" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  rows.forEach(function(r){
+    var y = padT + rows.indexOf(r) * rowH, by = y + 10, bh = 16;
+    var label = r.name.length > 22 ? r.name.slice(0, 21) + "\u2026" : r.name;
+    svg += '<text x="' + labelW + '" y="' + (by + 12) + '" font-size="12.5" fill="#1A202C" text-anchor="end">' + esc(label) + '</text>';
+    // Segments left to right, 2px surface gap between them.
+    var segs = [["Spending", r.spent > r.total ? r.total : r.spent, BVA_SPENT],
+                ["Allocated, not yet spent", Math.max(Math.min(r.allocated, r.total) - Math.min(r.spent, r.total), 0), SRC_ALLOC],
+                ["Unallocated", r.unallocated, BVA_TRACK],
+                ["More than total funds", r.over, BVA_OVER]].filter(function(sg){ return sg[1] > 0; });
+    var x = barX;
+    segs.forEach(function(sg, i){
+      var sw = Math.max(sx(sg[1]) - (i < segs.length - 1 ? 2 : 0), 2);
+      svg += '<rect x="' + x + '" y="' + by + '" width="' + sw + '" height="' + bh + '" rx="4" fill="' + sg[2] + '"><title>' + esc(r.name + " \u2014 " + sg[0] + ": " + fmtMoney(sg[1])) + '</title></rect>';
+      x += sx(sg[1]);
+    });
+    if (!segs.length) svg += '<rect x="' + barX + '" y="' + by + '" width="' + barW + '" height="' + bh + '" rx="4" fill="none" stroke="#CBD5E1" stroke-dasharray="4 3"/>';
+    var pct = r.total > 0 ? Math.round(r.spent / r.total * 100) + "% spent" : "no funds this year";
+    svg += '<text x="' + valueX + '" y="' + (by + 6) + '" font-size="12" fill="#1A202C" font-family="JetBrains Mono, monospace">' + esc(fmtMoney(r.spent) + " of " + fmtMoney(r.total)) + '</text>';
+    svg += '<text x="' + valueX + '" y="' + (by + 22) + '" font-size="11" fill="#475569">' + esc(pct + " \u00b7 " + fmtMoney(r.allocated) + " allocated") +
+      (r.over > 0 ? ' <tspan fill="' + BVA_OVER + '">&#9650;</tspan> ' + esc(fmtMoney(r.over) + " over") : '') + '</text>';
+  });
+  return svg + '</svg>';
+}
+// Spending vs. allocated for one source, by Spending-tab category.
+function sourceCategoryRows(d){
+  var by = {}, order = [];
+  var get = function(n){ if (!by[n]){ by[n] = { name: n, proposed: 0, spent: 0 }; order.push(n); } return by[n]; };
+  d.allocations.forEach(function(a){ get(a.category || "Uncategorized").proposed += a.amount; });
+  d.spending.forEach(function(x){ get(String(x.area || "").replace(/^Budget: /, "") || "Uncategorized").spent += Number(x.amount) || 0; });
+  return order.map(function(n){ return by[n]; });
+}
+
 function sourceReportHTML(){
   var sources = fundingSources();
   var selected = ui.sourceReportSource || "";
@@ -3671,6 +3729,9 @@ function sourceReportHTML(){
       '<td class="sr-money" id="sr-spent-total">' + fmtMoney(sums.spent + un.spent) + '</td>' +
       (showCarry ? '<td class="sr-money" id="sr-avail-total"' + red(sums.available) + '>' + fmtMoney(sums.available) + '</td>' : '') +
     '</tr></tfoot></table></div>';
+    html += '<div class="chart-card" style="margin-top:20px;"><h4>How each funding source is being used' + (showCarry ? ' &mdash; ' + fiscalYearLabel(selectedBudgetYear()) : '') + '</h4>' +
+      '<div style="font-size:12px;color:var(--text-muted);margin:-4px 0 10px;">Each bar is the source&rsquo;s total funds (awarded + carried over). Click a source name above to see its spending by category.</div>' +
+      sourceUsageLegendHTML() + sourceUsageSVG(sources.map(function(n){ return sourceUsageRow(n, sourceReportData(n)); })) + '</div>';
     return html;
   }
 
@@ -3696,6 +3757,17 @@ function sourceReportHTML(){
   '</div>';
   }
   var shownName = isNone ? "any source" : selected;
+  var catRows = sourceCategoryRows(d);
+  if (!isNone || catRows.length){
+    html += '<div class="chart-card"><h4>How ' + esc(isNone ? "unassigned money" : selected) + ' is being used</h4>';
+    if (!isNone) html += sourceUsageLegendHTML() + sourceUsageSVG([sourceUsageRow(selected, d)]);
+    html += catRows.length
+      ? '<h4 style="margin-top:18px;">Spending vs. allocated by category</h4>' +
+        '<div class="bva-legend"><span><i style="background:' + BVA_SPENT + '"></i>Spending</span><span><i style="background:' + SRC_ALLOC + '"></i>Allocated (not yet spent)</span><span><i style="background:' + BVA_OVER + '"></i>Over allocation</span></div>' +
+        bulletRowsSVG(catRows, "Spending versus allocated amount for each category paid by " + shownName, SRC_ALLOC)
+      : '<div class="pb-empty-note" style="margin-top:12px;">No Spending-tab subtopics use ' + esc(shownName) + ' yet, so there is no category breakdown.</div>';
+    html += '</div>';
+  }
 
   var fyNow = selectedBudgetYear();
 
