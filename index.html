@@ -2895,13 +2895,13 @@ function budgetVsSpentHTML(){
   var proposed = proposedBudgetGrandTotal(), spent = proposedBudgetSpent(), left = proposed - spent;
   var pct = proposed > 0 ? Math.round(spent / proposed * 100) : null;
   html += '<div class="sr-stats">' +
-    '<div class="sr-stat"><div class="sr-stat-label">Proposed</div><div class="sr-stat-value">' + fmtMoney(proposed) + '</div></div>' +
+    '<div class="sr-stat"><div class="sr-stat-label">Allocated</div><div class="sr-stat-value">' + fmtMoney(proposed) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Spending</div><div class="sr-stat-value">' + fmtMoney(spent) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Remaining</div><div class="sr-stat-value' + (left < 0 ? ' over' : '') + '">' + fmtMoney(left) + '</div></div>' +
     '<div class="sr-stat"><div class="sr-stat-label">Budget used</div><div class="sr-stat-value' + (pct !== null && pct > 100 ? ' over' : '') + '">' + (pct === null ? "&mdash;" : pct + "%") + '</div></div>' +
   '</div>';
-  html += '<div class="chart-card"><h4>Spending vs. proposed by category</h4>' +
-    '<div class="bva-legend"><span><i style="background:' + BVA_SPENT + '"></i>Spending</span><span><i style="background:' + BVA_TRACK + '"></i>Proposed (not yet spent)</span><span><i style="background:' + BVA_OVER + '"></i>Over budget</span></div>' +
+  html += '<div class="chart-card"><h4>Spending vs. allocated by category</h4>' +
+    '<div class="bva-legend"><span><i style="background:' + BVA_SPENT + '"></i>Spending</span><span><i style="background:' + BVA_TRACK + '"></i>Allocated (not yet spent)</span><span><i style="background:' + BVA_OVER + '"></i>Over budget</span></div>' +
     categoryBulletSVG(cats) + '</div>';
   html += '<div class="chart-card"><h4>Cumulative spending through the school year</h4>' + cumulativeSpendSVG(fy, proposed) + '</div>';
   return html;
@@ -2913,7 +2913,7 @@ function categoryBulletSVG(cats){
   var h = padT * 2 + rows.length * rowH;
   var max = Math.max.apply(null, rows.map(function(r){ return Math.max(r.proposed, r.spent); }).concat([1]));
   var sx = function(v){ return v / max * barW; };
-  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Spending versus proposed amount for each budget category" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
+  var svg = '<svg class="viz" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Spending versus allocated amount for each budget category" style="width:100%;height:auto;max-width:' + w + 'px;" font-family="Inter, sans-serif">';
   rows.forEach(function(r, i){
     var y = padT + i * rowH, by = y + 12, bh = 14;
     var over = r.spent - r.proposed;
@@ -3101,7 +3101,7 @@ function pbCatFigsHTML(cat){
 }
 function pbGrandHTML(){
   var proposed = proposedBudgetGrandTotal(), spent = proposedBudgetSpent(), left = proposed - spent;
-  return 'Proposed <span>' + fmtMoney(proposed) + '</span> &nbsp;&middot;&nbsp; Spending <span>' + fmtMoney(spent) + '</span> &nbsp;&middot;&nbsp; Remaining <span' + (left < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(left) + '</span>';
+  return 'Allocated <span>' + fmtMoney(proposed) + '</span> &nbsp;&middot;&nbsp; Spending <span>' + fmtMoney(spent) + '</span> &nbsp;&middot;&nbsp; Remaining <span' + (left < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(left) + '</span>';
 }
 // Update every Spent/Left figure in place, so typing never loses focus to a re-render.
 function refreshPbFigures(){
@@ -3145,7 +3145,7 @@ function expensePanelHTML(cat, sub){
     html += '</tbody></table></div>';
   }
   html += '<div class="pb-expenses-footer"><button type="button" class="btn btn-sm btn-primary" data-action="add-expense"' + a + '>+ Add expense</button>' +
-    '<span>Expenses are deducted from this subtopic&rsquo;s proposed amount' + (fundById(sub.fundId) ? ', and from ' + esc(fundById(sub.fundId).name || "its fund") + '&rsquo;s balance on the Funding tab.' : '. Pick a Fund for this subtopic to deduct them from a fund&rsquo;s balance too.') + '</span></div>';
+    '<span>Expenses are deducted from this subtopic&rsquo;s allocated amount' + (fundById(sub.fundId) ? ', and from ' + esc(fundById(sub.fundId).name || "its fund") + '&rsquo;s balance on the Funding tab.' : '. Pick a Fund for this subtopic to deduct them from a fund&rsquo;s balance too.') + '</span></div>';
   return html + '</div>';
 }
 
@@ -3169,7 +3169,7 @@ function proposedBudgetHTML(){
       '<button type="button" class="pb-toggle" data-action="toggle-budget-category" data-id="' + cat.id + '" title="' + (cat.collapsed?"Expand":"Collapse") + '">' + (cat.collapsed ? "&#9656;" : "&#9662;") + '</button>' +
       '<input type="text" class="pb-category-name" value="' + attr(cat.name||"") + '" placeholder="Category name" data-proposed-field="name" data-category="' + cat.id + '">' +
       '<span class="pb-cat-figs" data-category-figs="' + cat.id + '">' + pbCatFigsHTML(cat) + '</span>' +
-      '<span class="pb-category-total" data-category-total="' + cat.id + '" title="Proposed">' + fmtMoney(proposedCategoryTotal(cat)) + '</span>' +
+      '<span class="pb-category-total" data-category-total="' + cat.id + '" title="Allocated">' + fmtMoney(proposedCategoryTotal(cat)) + '</span>' +
       '<button type="button" class="btn btn-sm" data-action="add-budget-subtopic" data-category="' + cat.id + '">+ Subtopic</button>' +
       '<button type="button" class="row-action" data-action="remove-budget-category" data-category="' + cat.id + '" title="Delete category">&times;</button>' +
     '</div>';
@@ -3184,7 +3184,7 @@ function proposedBudgetHTML(){
         html += '<div class="pb-subtopic-row">' +
           '<input type="text" value="' + attr(sub.name||"") + '" placeholder="Subtopic" data-proposed-field="name" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
           expenseFundSelectHTML(sub.fundId || "", 'class="pb-fund" title="Fund these expenses are paid from" aria-label="Fund" data-proposed-field="fundId" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
-          moneyInputHTML(sub.amount, 'title="Proposed amount" aria-label="Proposed amount" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
+          moneyInputHTML(sub.amount, 'title="Allocated amount" aria-label="Allocated amount" data-proposed-field="amount" data-category="' + cat.id + '" data-subtopic="' + sub.id + '"') +
           pbFigHTML("Spending", spent, "spent-" + sub.id, false) +
           pbFigHTML("Left", left, "left-" + sub.id, left < 0) +
           '<input type="text" class="pb-notes" placeholder="Notes" aria-label="Notes" value="' + attr(sub.notes || "") + '" data-proposed-field="notes" data-category="' + cat.id + '" data-subtopic="' + sub.id + '">' +
@@ -3267,11 +3267,22 @@ function fundingTotal(section, field){
   field = field || "amount";
   return fundingList(section).reduce(function(sum, f){ return sum + (Number(f[field]) || 0); }, 0);
 }
-// The part of a fund not set aside for programming.
-function fundNonProgramming(f){ return (Number(f.amount) || 0) - (Number(f.programming) || 0); }
+// Allocated = the Spending tab's subtopic amounts that use this fund, so it
+// always matches the Spending tab and the Source Report. (The old typed
+// "Programming" amounts stay saved on each fund but are no longer shown.)
+function fundAllocated(fundId){
+  var t = 0;
+  ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){ if (sub.fundId && sub.fundId === fundId) t += Number(sub.amount) || 0; });
+  });
+  return t;
+}
+function sectionAllocated(section){ return fundingList(section).reduce(function(t, f){ return t + fundAllocated(f.id); }, 0); }
+// The part of a fund not yet allocated on the Spending tab.
+function fundNonProgramming(f){ return (Number(f.amount) || 0) - fundAllocated(f.id); }
 function fundOtherCellHTML(f){
   var other = fundNonProgramming(f);
-  return '<span' + (other < 0 ? ' style="color:#DC2626;" title="Programming is more than the fund amount"' : '') + '>' + fmtMoney(other) + '</span>';
+  return '<span' + (other < 0 ? ' style="color:#DC2626;" title="More is allocated on the Spending tab than the fund amount"' : '') + '>' + fmtMoney(other) + '</span>';
 }
 
 /* ---- Budget-page expenses charged to a fund (Overview event spending is not counted) ---- */
@@ -3349,7 +3360,7 @@ function fundingHTML(){
         '<button class="btn btn-primary btn-sm" data-action="add-fund" data-section="' + section + '">+ Add fund</button>' +
       '</div>' +
       '<div class="data-table-wrap"><table class="data-table"><thead><tr>' +
-        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Part of this fund set aside for programming">Programming</th><th title="Amount minus Programming">Other</th>' +
+        '<th>Fund Name</th><th>Funding Source</th><th>Application Date</th><th>CFOAP</th><th>Amount</th><th title="Spending-tab subtopics that use this fund (updates automatically)">Allocated</th><th title="Amount minus Allocated">Unallocated</th>' +
         (section === "current" ? '<th title="Expenses charged to this fund on the Spending tab">Spending</th><th title="Amount minus Spending">Balance</th>' : '') +
         '<th>Start Date</th><th>End Date</th><th>Notes</th><th></th>' +
       '</tr></thead><tbody>';
@@ -3365,7 +3376,7 @@ function fundingHTML(){
         '<td><input type="date" value="' + attr(fund.applicationDate||"") + '" data-fund-field="applicationDate' + a + '></td>' +
         '<td><input type="text" class="fund-cfoap" placeholder="CFOAP" value="' + attr(fund.cfoap||"") + '" title="' + attr(fund.cfoap||"") + '" data-fund-field="cfoap' + a + '></td>' +
         '<td><input type="number" step="0.01" value="' + (fund.amount||0) + '" data-fund-field="amount' + a + '></td>' +
-        '<td><input type="number" step="0.01" min="0" value="' + (fund.programming||0) + '" data-fund-field="programming' + a + '></td>' +
+        '<td class="sr-money" style="white-space:nowrap;background:#F1F5F9;" title="From the Spending tab">' + fmtMoney(fundAllocated(fund.id)) + '</td>' +
         '<td class="sr-money" id="fund-other-' + fund.id + '" style="white-space:nowrap;">' + fundOtherCellHTML(fund) + '</td>' +
         (section === "current" ? (function(){
           var n = fundExpenses(fund.id).length, open = !!(ui.fundExpensesOpen && ui.fundExpensesOpen[fund.id]);
@@ -3392,8 +3403,8 @@ function fundingHTML(){
     });
     html += '</tbody><tfoot>' +
       '<tr><td colspan="4">Total</td><td id="funding-total-' + section + '">' + fmtMoney(fundingTotal(section)) + '</td>' +
-        '<td id="funding-prog-total-' + section + '">' + fmtMoney(fundingTotal(section, "programming")) + '</td>' +
-        '<td id="funding-other-total-' + section + '">' + fmtMoney(fundingTotal(section) - fundingTotal(section, "programming")) + '</td>' +
+        '<td id="funding-prog-total-' + section + '">' + fmtMoney(sectionAllocated(section)) + '</td>' +
+        '<td id="funding-other-total-' + section + '">' + fmtMoney(fundingTotal(section) - sectionAllocated(section)) + '</td>' +
         (section === "current" ? '<td>' + fmtMoney(currentFundsSpentTotal()) + '</td><td id="funding-balance-total"' + (fundingTotal("current") - currentFundsSpentTotal() < 0 ? ' style="color:#DC2626;"' : '') + '>' + fmtMoney(fundingTotal("current") - currentFundsSpentTotal()) + '</td>' : '') +
         '<td colspan="4"></td></tr>' +
       '</tfoot></table></div></div>';
@@ -4859,16 +4870,16 @@ document.addEventListener("input", function(e){
     var fund = fundingList(t.getAttribute("data-section")).find(function(f){ return f.id === t.getAttribute("data-fund"); });
     if (fund){
       var fundField = t.getAttribute("data-fund-field");
-      var fundNumeric = fundField === "amount" || fundField === "programming";
+      var fundNumeric = fundField === "amount";
       fund[fundField] = fundNumeric ? (parseFloat(t.value) || 0) : t.value;
       if (fundNumeric){
         var fundSection = t.getAttribute("data-section");
         var fundTotalEl = document.getElementById("funding-total-" + fundSection);
         if (fundTotalEl) fundTotalEl.textContent = fmtMoney(fundingTotal(fundSection));
         var progTotalEl = document.getElementById("funding-prog-total-" + fundSection);
-        if (progTotalEl) progTotalEl.textContent = fmtMoney(fundingTotal(fundSection, "programming"));
+        if (progTotalEl) progTotalEl.textContent = fmtMoney(sectionAllocated(fundSection));
         var otherTotalEl = document.getElementById("funding-other-total-" + fundSection);
-        if (otherTotalEl) otherTotalEl.textContent = fmtMoney(fundingTotal(fundSection) - fundingTotal(fundSection, "programming"));
+        if (otherTotalEl) otherTotalEl.textContent = fmtMoney(fundingTotal(fundSection) - sectionAllocated(fundSection));
         var otherCellEl = document.getElementById("fund-other-" + fund.id);
         if (otherCellEl) otherCellEl.innerHTML = fundOtherCellHTML(fund);
         var balCellEl = document.getElementById("fund-balance-" + fund.id);
