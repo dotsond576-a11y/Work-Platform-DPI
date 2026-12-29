@@ -961,34 +961,144 @@ function buildState(loaded){
   }
   migrateAttendedIfNeeded(s);
   migrateSubtopicFunds(s);
+  clearDeletedReferences(s);
   return s;
 }
-
-var saveTimer = null;
-function saveState(){
-  if (applyingRemoteUpdate) return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(function(){ persist(state, 0); }, 400);
+// Pages point at each other by id. Clear any pointer to something that has been deleted,
+// so a deleted fund, person, board or section doesn't linger on another page.
+function clearDeletedReferences(s){
+  var idsOf = function(list){ var m = {}; (list || []).forEach(function(x){ m[x.id] = x; }); return m; };
+  var boards = idsOf(s.boards), people = idsOf(s.participants), sections = idsOf(s.lineItemCategories);
+  var funds = idsOf(((s.funding || {}).current || []).concat((s.funding || {}).potential || []));
+  s.boards.forEach(function(b){ if (b.parentId && !boards[b.parentId]) b.parentId = null; });
+  ["budgetBoardIds", "attendanceBoardIds", "mailingListBoardIds"].forEach(function(k){ s[k] = (s[k] || []).filter(function(id){ return boards[id]; }); });
+  s.events.forEach(function(e){
+    if (e.boardId && !boards[e.boardId]) e.boardId = null;
+    ["attendeeIds", "attendedIds"].forEach(function(k){ if (e[k]) e[k] = e[k].filter(function(id){ return people[id]; }); });
+    (e.budgetItems || []).forEach(function(it){ if (it.categoryId && !sections[it.categoryId]) it.categoryId = null; });
+  });
+  ((s.proposedBudget && s.proposedBudget.categories) || []).forEach(function(cat){
+    (cat.subtopics || []).forEach(function(sub){ if (sub.fundId && !funds[sub.fundId]) sub.fundId = ""; });
+  });
 }
-function persist(data, attempt){
-  // Firestore rejects `undefined` field values (unlike JSON.stringify,
-  // which just drops them); round-trip through JSON to strip any out.
+
+/* ---- Saving ----
+   The calendar is one shared document. Each save reads the latest copy, applies only
+   what changed here since the last sync, and writes the result in one transaction, so
+   an out-of-date tab can't bring back something a teammate deleted (or drop something
+   they added). */
+var saveTimer = null;
+var syncBase = null;      // the shared copy this tab last saw
+var unsaved = false;      // edits not yet sent
+var saving = false;
+var saveAttempts = 0;
+
+// A plain copy of the shared data: no undefined values (Firestore rejects them),
+// no per-browser view settings, no writer stamp.
+function sharedCopy(data){
   var clean = JSON.parse(JSON.stringify(data));
   LOCAL_STATE_KEYS.forEach(function(key){ delete clean[key]; });
-  // Stamp every write with this tab's id so the onSnapshot listener can tell
-  // "I wrote this" from "someone else did" by identity, not by comparing
-  // content - content comparison breaks once a second edit goes out before
-  // the first one's round trip finishes.
-  clean._writerId = CLIENT_INSTANCE_ID;
-  stateDocRef.set(clean).catch(function(err){
-    if (attempt < 3){
-      setTimeout(function(){ persist(data, attempt + 1); }, 500 * Math.pow(2, attempt));
+  delete clean._writerId;
+  return clean;
+}
+function stableJSON(v){
+  if (v === undefined) return "undefined";
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(stableJSON).join(",") + "]";
+  return "{" + Object.keys(v).sort().map(function(k){ return JSON.stringify(k) + ":" + stableJSON(v[k]); }).join(",") + "}";
+}
+function sameData(a, b){ return a === b || stableJSON(a) === stableJSON(b); }
+// Index a list by record id (or by value, for lists of ids/names). null if it can't be matched up.
+function listIndex(list){
+  var map = {}, order = [];
+  for (var i = 0; i < list.length; i++){
+    var x = list[i];
+    var key = x && typeof x === "object" ? (x.id ? "id:" + x.id : null) : typeof x + ":" + x;
+    if (key === null || map.hasOwnProperty(key)) return null;
+    map[key] = x; order.push(key);
+  }
+  return { map: map, order: order };
+}
+// Combine two sets of changes made to the same starting copy. A delete on either side
+// stays deleted; if both sides changed the same value, this tab's value is kept.
+function mergeChanges(base, mine, theirs){
+  if (sameData(mine, base)) return theirs;
+  if (sameData(theirs, base) || sameData(mine, theirs)) return mine;
+  if (base !== undefined && (mine === undefined || theirs === undefined)) return undefined;
+  if (Array.isArray(mine) && Array.isArray(theirs)){
+    var b = listIndex(Array.isArray(base) ? base : []), m = listIndex(mine), t = listIndex(theirs);
+    if (!b || !m || !t) return mine;
+    var inBoth = function(k){ return b.map.hasOwnProperty(k) && m.map.hasOwnProperty(k); };
+    var reordered = m.order.filter(inBoth).join("\n") !== b.order.filter(inBoth).join("\n");
+    var first = reordered ? m : t, second = reordered ? t : m;
+    var keys = first.order.concat(second.order.filter(function(k){ return !first.map.hasOwnProperty(k); }));
+    return keys.map(function(k){ return mergeChanges(b.map[k], m.map[k], t.map[k]); }).filter(function(x){ return x !== undefined; });
+  }
+  var isMap = function(v){ return v && typeof v === "object" && !Array.isArray(v); };
+  if (isMap(mine) && isMap(theirs)){
+    var from = isMap(base) ? base : {}, out = {};
+    Object.keys(Object.assign({}, theirs, mine)).forEach(function(k){
+      var v = mergeChanges(from[k], mine[k], theirs[k]);
+      if (v !== undefined) out[k] = v;
+    });
+    return out;
+  }
+  return mine;
+}
+// Replace the shared data on screen, keeping this browser's own view settings.
+function replaceSharedState(data){
+  var localView = {};
+  LOCAL_STATE_KEYS.forEach(function(key){ localView[key] = state[key]; });
+  applyingRemoteUpdate = true;
+  try{
+    state = buildState(sharedCopy(data)); // a separate copy: edits on screen must never alter syncBase
+    LOCAL_STATE_KEYS.forEach(function(key){ state[key] = localView[key]; });
+    render();
+  } finally { applyingRemoteUpdate = false; }
+}
+
+function saveState(){
+  if (applyingRemoteUpdate) return;
+  unsaved = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+function saveNow(){
+  clearTimeout(saveTimer);
+  if (saving) return; // picked up as soon as the current save finishes
+  saving = true; unsaved = false;
+  var base = syncBase, mine = sharedCopy(state);
+  db.runTransaction(function(tx){
+    return tx.get(stateDocRef).then(function(snap){
+      var result = snap.exists && base ? mergeChanges(base, mine, sharedCopy(snap.data())) : mine;
+      // Stamped so this tab can recognise its own write when it echoes back.
+      tx.set(stateDocRef, Object.assign({}, result, { _writerId: CLIENT_INSTANCE_ID }));
+      return result;
+    });
+  }).then(function(result){
+    saving = false; saveAttempts = 0;
+    syncBase = result;
+    // A teammate's changes were combined in: show them, keeping anything typed meanwhile.
+    if (!sameData(result, mine)) replaceSharedState(mergeChanges(mine, sharedCopy(state), result));
+    if (unsaved) saveNow();
+  }).catch(function(err){
+    saving = false; unsaved = true;
+    if (saveAttempts < 3){
+      saveTimer = setTimeout(saveNow, 500 * Math.pow(2, saveAttempts++));
     } else {
+      saveAttempts = 0;
       console.error("Failed to save data to the shared calendar after multiple attempts.", err);
       alertModal("Your last change couldn't be saved to the shared calendar. Check your internet connection, then try the change again.", "Save failed");
     }
   });
 }
+// Don't lose a change made just before the page is closed or reloaded.
+document.addEventListener("visibilitychange", function(){ if (document.hidden && unsaved && auth.currentUser) saveNow(); });
+window.addEventListener("beforeunload", function(e){
+  if (!auth.currentUser || !(unsaved || saving)) return;
+  if (unsaved) saveNow();
+  e.preventDefault(); e.returnValue = "";
+});
 
 function saveLocalViewState(){
   try{
@@ -1072,6 +1182,16 @@ function fmtMoney(n){
   return sign + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function boardById(id){ return state.boards.find(function(b){ return b.id === id; }) || null; }
+// Events appear on Budget and Attendance through their board, so make sure the board is
+// listed there. Holidays and mailing-list boards (e.g. Newsletters) aren't sessions.
+function showBoardOnAllPages(boardId){
+  var b = boardById(boardId);
+  if (!b || b.isFolder || b.id === HOLIDAYS_BOARD_ID || (state.mailingListBoardIds || []).indexOf(b.id) !== -1) return;
+  ["budgetBoardIds", "attendanceBoardIds"].forEach(function(k){
+    state[k] = state[k] || [];
+    if (state[k].indexOf(b.id) === -1) state[k].push(b.id);
+  });
+}
 function subcategoryById(boardId, subcategoryId){
   var b = boardById(boardId);
   if (!b || !subcategoryId) return null;
@@ -3117,6 +3237,10 @@ function proposedBudgetGrandTotal(){
 }
 
 /* ---- Actual expenses recorded against Proposed Budget subtopics ---- */
+function budgetSubtopic(catId, subId){
+  var cat = ((state.proposedBudget && state.proposedBudget.categories) || []).find(function(c){ return c.id === catId; });
+  return cat ? (cat.subtopics || []).find(function(x){ return x.id === subId; }) || null : null;
+}
 function subtopicExpenses(sub){ sub.expenses = sub.expenses || []; return sub.expenses; }
 function subtopicSpent(sub){ return (sub.expenses || []).reduce(function(t, x){ return t + (Number(x.amount) || 0); }, 0); }
 function categorySpent(cat){ return (cat.subtopics || []).reduce(function(t, sub){ return t + subtopicSpent(sub); }, 0); }
@@ -3722,8 +3846,8 @@ function sourceReportHTML(){
     '<button class="btn btn-sm" data-action="export-source-report">Download CSV</button>' +
   '</div>';
   html += '<div class="sr-sources">Funding sources:' +
-    fundingSources().map(function(n){
-      return '<span class="sr-chip"><button type="button" class="sr-chip-name" data-action="rename-funding-source" data-name="' + attr(n) + '" title="Rename this source everywhere">' + esc(n) + ' <span aria-hidden="true">&#9998;</span></button><button type="button" data-action="remove-funding-source" data-name="' + attr(n) + '" title="Remove from list">&times;</button></span>';
+    sources.map(function(n){
+      return '<span class="sr-chip"><button type="button" class="sr-chip-name" data-action="rename-funding-source" data-name="' + attr(n) + '" title="Rename this source everywhere">' + esc(n) + ' <span aria-hidden="true">&#9998;</span></button><button type="button" data-action="remove-funding-source" data-name="' + attr(n) + '" title="Remove this source from every page">&times;</button></span>';
     }).join("") +
     '<button type="button" class="btn btn-sm" data-action="add-funding-source">+ Add source</button>' +
   '</div>';
@@ -4363,7 +4487,9 @@ var ACTIONS = {
       });
       b.subcategories = subcategories;
     } else {
-      state.boards.push({ id: uid(), name: name, color: color, isFolder: isFolder, parentId: parentId, subcategories: subcategories });
+      var newBoard = { id: uid(), name: name, color: color, isFolder: isFolder, parentId: parentId, subcategories: subcategories };
+      state.boards.push(newBoard);
+      showBoardOnAllPages(newBoard.id);
     }
     saveState(); closeModal(); render();
   },
@@ -4400,9 +4526,12 @@ var ACTIONS = {
     if (!title || !date) return;
     if (id){
       var e = eventById(id);
+      if (!e){ closeModal(); alertModal("This event was deleted by someone else while you were editing it.", "Event not saved"); render(); return; }
+      if (e.boardId !== boardId) showBoardOnAllPages(boardId);
       e.title = title; e.date = date; e.endDate = endDate; e.boardId = boardId; e.subcategoryId = subcategoryId; e.notes = notes;
     } else {
       state.events.push({ id: uid(), title: title, date: date, endDate: endDate, boardId: boardId, subcategoryId: subcategoryId, notes: notes, attendeeIds: [], attendedIds: [], budgetItems: [] });
+      showBoardOnAllPages(boardId);
     }
     if (state.currentView === "budget" && boardId){
       state.budgetBoardIds = state.budgetBoardIds || [];
@@ -4488,6 +4617,8 @@ var ACTIONS = {
     var ev = eventById(t.getAttribute("data-id"));
     if (!ev || !attendedIds(ev).length) return;
     confirmModal("Uncheck everyone as attended for \"" + ev.title + "\"? The sign-up list stays as it is.", function(){
+      ev = eventById(ev.id); // look it up again: a teammate's change may have arrived while this was open
+      if (!ev) return;
       ev.attendedIds = [];
       saveState(); render();
     }, { title: "Clear attendance?" });
@@ -4619,6 +4750,8 @@ var ACTIONS = {
     if (!board) return;
     var id = t.getAttribute("data-id");
     confirmModal("Remove this subscriber from the mailing list?", function(){
+      board = boardById(board.id); // may have been refreshed while this was open
+      if (!board) return;
       board.subscribers = (board.subscribers||[]).filter(function(s){ return s.id !== id; });
       saveState(); render();
     }, { title: "Remove subscriber?" });
@@ -4763,6 +4896,8 @@ var ACTIONS = {
     var x = subtopicExpenses(sub).find(function(e){ return e.id === id; });
     if (!x) return;
     confirmModal('Remove this ' + fmtMoney(x.amount) + ' expense' + (x.description ? ' ("' + x.description + '")' : '') + '?', function(){
+      sub = budgetSubtopic(cat.id, sub.id); // may have been refreshed while this was open
+      if (!sub) return;
       sub.expenses = subtopicExpenses(sub).filter(function(e){ return e.id !== id; });
       saveState(); render();
     }, { title: "Remove expense?" });
@@ -4863,9 +4998,22 @@ var ACTIONS = {
   },
   "remove-funding-source": function(t){
     var name = t.getAttribute("data-name");
-    confirmModal('Remove "' + name + '" from the funding source list? Subtopics and line items already set to it keep their value.', function(){
-      state.fundingSources = fundingSources().filter(function(n){ return n !== name; });
-      if (ui.sourceReportSource === name) ui.sourceReportSource = "";
+    var funds = [], lines = 0;
+    FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ if (sameSource(f.source, name)) funds.push(f); }); });
+    state.events.forEach(function(ev){ (ev.budgetItems || []).forEach(function(it){ if (sameSource(it.funds, name)) lines++; }); });
+    var used = [];
+    if (funds.length) used.push(funds.length + (funds.length === 1 ? " fund" : " funds") + " on the Funding tab");
+    if (lines) used.push(lines + " event line item" + (lines === 1 ? "" : "s"));
+    confirmModal('Remove "' + name + '" from every page?' + (used.length ? ' It will be cleared from ' + used.join(" and ") + '. Those records and their amounts stay, under "No funding source".' : '') + ' Any Carried Over amounts typed for it are deleted.', function(){
+      var clear = function(obj, key){ if (sameSource(obj[key], name)) obj[key] = ""; };
+      state.fundingSources = fundingSources().filter(function(n){ return !sameSource(n, name); });
+      FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ clear(f, "source"); }); });
+      state.events.forEach(function(ev){ (ev.budgetItems || []).forEach(function(it){ clear(it, "funds"); }); });
+      ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){ (cat.subtopics || []).forEach(function(sub){ clear(sub, "fundingSource"); }); });
+      [state.manualCarryOver || {}, state.manualSalaries || {}].forEach(function(store){
+        Object.keys(store).forEach(function(y){ delete store[y][carryKey(name)]; });
+      });
+      if (sameSource(ui.sourceReportSource, name)) ui.sourceReportSource = "";
       saveState(); render();
     }, { title: "Remove funding source?", confirmLabel: "Remove" });
   },
@@ -4890,8 +5038,9 @@ var ACTIONS = {
     var fund = fundingList(section).find(function(f){ return f.id === id; });
     if (!fund) return;
     var charged = fundExpenses(id).length;
-    confirmModal('Delete "' + (fund.name || "this fund") + '"?' + (charged ? ' ' + charged + ' expense' + (charged === 1 ? ' on the Spending tab is' : 's on the Spending tab are') + ' charged to it; they stay on the Spending tab but will show "Removed fund".' : '') + ' This can\'t be undone.', function(){
+    confirmModal('Delete "' + (fund.name || "this fund") + '"?' + (charged ? ' ' + charged + ' expense' + (charged === 1 ? ' on the Spending tab is' : 's on the Spending tab are') + ' charged to it; they stay on the Spending tab with no fund, so pick another fund for them there.' : '') + ' This can\'t be undone.', function(){
       state.funding[section] = fundingList(section).filter(function(f){ return f.id !== id; });
+      clearDeletedReferences(state);
       saveState(); render();
     }, { title: "Delete fund?" });
   },
@@ -4901,6 +5050,8 @@ var ACTIONS = {
     var subId = t.getAttribute("data-subtopic");
     var sub = (cat.subtopics||[]).find(function(s){ return s.id === subId; });
     function removeIt(){
+      cat = (state.proposedBudget.categories||[]).find(function(c){ return c.id === cat.id; }); // may have been refreshed
+      if (!cat) return;
       cat.subtopics = (cat.subtopics||[]).filter(function(s){ return s.id !== subId; });
       saveState(); render();
     }
@@ -4959,6 +5110,7 @@ document.addEventListener("input", function(e){
       var target = sourceSelectTarget(t);
       t.value = target ? (target.obj[target.key] || "") : "";
       addFundingSourceModal(function(name){
+        target = sourceSelectTarget(t); // look it up again in case the data was refreshed
         if (target){ target.obj[target.key] = name; saveState(); }
         render();
       });
@@ -5572,11 +5724,13 @@ function startCloudSync(){
   stateDocRef.get().then(function(snap){
     if (snap.exists){
       var retired = (snap.data().participants || []).some(function(p){ return p.role === "Preservice Teacher"; });
+      syncBase = sharedCopy(snap.data());
       state = buildState(snap.data());
-      if (retired) persist(state, 0); /* store the updated roles right away */
+      if (retired) saveNow(); /* store the updated roles right away */
     } else {
+      syncBase = null;
       state = buildState(null);
-      persist(state, 0);
+      saveNow();
     }
     applyLocalViewState();
     hideAuthGate();
@@ -5593,16 +5747,11 @@ function listenForRemoteUpdates(){
     if (snap.metadata.hasPendingWrites || !snap.exists) return;
     var incoming = snap.data();
     if (incoming && incoming._writerId === CLIENT_INSTANCE_ID) return; // one of this tab's own writes echoing back - never something new to render
-    applyingRemoteUpdate = true;
-    // Keep this browser's own view (current tab, calendar month, board
-    // filter) untouched - only the shared calendar data below should
-    // update when someone else makes a change.
-    var localView = {};
-    LOCAL_STATE_KEYS.forEach(function(key){ localView[key] = state[key]; });
-    state = buildState(snap.data());
-    LOCAL_STATE_KEYS.forEach(function(key){ state[key] = localView[key]; });
-    render();
-    applyingRemoteUpdate = false;
+    var theirs = sharedCopy(incoming);
+    // Keep edits made here that haven't been saved yet; otherwise just take the new copy.
+    var next = (unsaved || saving) && syncBase ? mergeChanges(syncBase, sharedCopy(state), theirs) : theirs;
+    syncBase = theirs;
+    replaceSharedState(next);
   }, function(err){
     console.error("Lost connection to the shared calendar.", err);
   });
