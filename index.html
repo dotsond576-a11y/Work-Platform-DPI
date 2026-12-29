@@ -5031,6 +5031,7 @@ document.addEventListener("input", function(e){
     if (document.getElementById("sr-carry-total")){
       var tot = { carried: 0, total: 0, salaries: 0, spent: 0, available: 0 };
       fundingSources().forEach(function(n){ var x = sourceReportData(n); Object.keys(tot).forEach(function(k){ tot[k] += x[k] || 0; }); });
+      tot.spent += sourceUnassignedData().spent; // same total as sourceReportHTML, which includes "No funding source"
       paint(document.getElementById("sr-carry-total"), tot.carried); paint(document.getElementById("sr-salary-total"), tot.salaries);
       paint(document.getElementById("sr-spent-total"), tot.spent); paint(document.getElementById("sr-total-total"), tot.total);
       paint(document.getElementById("sr-avail-total"), tot.available);
