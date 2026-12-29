@@ -846,7 +846,7 @@ function ensureDefaults(loaded){
   return merged;
 }
 
-var ROLE_OPTIONS = ["Teacher","Preservice Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","CPS Partner","Industry Partner","Nonprofit Partner","City College Partner","University Partner","DPI Staff","Other"];
+var ROLE_OPTIONS = ["Teacher","Paraprofessional","Coach","Instructor","Administrator","Counselor","IT Admin","CPS Partner","Industry Partner","Nonprofit Partner","City College Partner","University Partner","DPI Staff","Other"];
 /* Map free-text role values (from imports or old custom fields) onto the fixed options. */
 function normalizeRole(v){
   var raw = String(v === undefined || v === null ? "" : v).trim();
@@ -854,7 +854,7 @@ function normalizeRole(v){
   var n = raw.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   for (var i = 0; i < ROLE_OPTIONS.length; i++){ if (ROLE_OPTIONS[i].toLowerCase() === n) return ROLE_OPTIONS[i]; }
   // Checked before the general rules below, which would read these as Teacher or Administrator.
-  if (/\bpre ?service\b|student teach|teacher candidate|teaching candidate|intern teacher|teacher intern/.test(n)) return "Preservice Teacher";
+  if (/\bpre ?service\b|student teach|teacher candidate|teaching candidate|intern teacher|teacher intern/.test(n)) return "Teacher"; // Preservice is no longer its own role
   if (/\bdpi\b/.test(n)) return "DPI Staff";
   // Before the University Partner rule, which would read "college" as a university.
   if (/\bcity colleges?\b|\bccc\b/.test(n)) return "City College Partner";
@@ -877,6 +877,21 @@ function roleSelectHTML(attrs, value){
   var html = '<select ' + attrs + '><option value=""' + (value ? '' : ' selected') + '>&mdash;</option>';
   ROLE_OPTIONS.forEach(function(r){ html += '<option' + (value === r ? ' selected' : '') + '>' + r + '</option>'; });
   return html + '</select>';
+}
+/* IEINs are no longer collected. These find and permanently clear any saved by earlier versions,
+   including ones kept in a hand-made info field. */
+function isIeinField(f){ return /iein|educatorid/.test(normHeader(f)); }
+function savedIeinCount(){
+  return state.participants.filter(function(p){
+    return String(p.iein || "").trim() || Object.keys(p.custom || {}).some(function(k){ return isIeinField(k) && String(p.custom[k] || "").trim(); });
+  }).length;
+}
+function removeIeins(s){
+  s.participants.forEach(function(p){
+    delete p.iein;
+    Object.keys(p.custom || {}).forEach(function(k){ if (isIeinField(k)) delete p.custom[k]; });
+  });
+  s.customFields = (s.customFields || []).filter(function(f){ return !isIeinField(f); });
 }
 function dropRoleCustomField(s){
   s.customFields = (s.customFields || []).filter(function(f){ return String(f).trim().toLowerCase() !== "role"; });
@@ -903,6 +918,7 @@ function migrateParticipant(p){
     p.role = roleKey ? normalizeRole(p.custom[roleKey]) : "";
     if (roleKey) delete p.custom[roleKey];
   }
+  if (p.role === "Preservice Teacher") p.role = "Teacher"; /* role was retired */
   return p;
 }
 
@@ -2086,6 +2102,7 @@ function attendanceViewHTML(){
     (ui.attendanceSession === "directory" ? '<button class="btn" data-action="find-duplicates" title="Find people listed more than once and merge them into one entry">Find duplicates</button>' : '') +
     (ui.attendanceSession === "directory" ? '<button class="btn" id="merge-selected-btn" data-action="merge-selected"' + (mergeSelection().length < 2 ? ' disabled' : '') + ' title="Tick two or more people in the list, then merge them into one entry">Merge selected' + (mergeSelection().length ? ' (' + mergeSelection().length + ')' : '') + '</button>' : '') +
     (ui.attendanceSession === "directory" ? '<button class="btn" data-action="export-participants">Export participants</button>' : '') +
+    (savedIeinCount() ? '<button class="btn btn-danger" data-action="delete-ieins" title="Permanently delete IEINs saved by earlier versions of this calendar">Delete saved IEINs (' + savedIeinCount() + ')</button>' : '') +
     '<button class="btn" data-action="export-all-attendance">Download all attendance</button>' +
     '<button class="btn btn-secondary" data-action="import-file">Import spreadsheet</button>' +
     (ui.attendanceSession === "directory" ? '<button class="btn btn-primary" data-action="add-participant">+ Add participant</button>' : '') +
@@ -2187,7 +2204,7 @@ function attendanceSummaryHTML(groups){
 }
 
 function tableHeaderCells(){
-  var cells = '<th>First Name</th><th>Last Name</th><th>School</th><th>Email</th><th>IEIN</th><th>Role</th>';
+  var cells = '<th>First Name</th><th>Last Name</th><th>School</th><th>Email</th><th>Role</th>';
   state.customFields.forEach(function(f){
     cells += '<th>' + esc(f) + ' <button type="button" class="th-remove" data-action="delete-field" data-field="' + attr(f) + '" title="Remove this field">&times;</button></th>';
   });
@@ -2241,15 +2258,15 @@ function mergeSelection(){
   return ui.mergeSelection;
 }
 function dupNameKey(p){ return ((p.firstName || "") + " " + (p.lastName || "")).toLowerCase().replace(/[^a-z0-9]+/g, ""); }
-// Groups of people who share an email, an IEIN, or the same first + last name.
+// Groups of people who share an email or the same first + last name.
 function findDuplicateGroups(){
   var parent = {};
   function find(x){ while (parent[x] !== x){ parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
   function join(a, b){ a = find(a); b = find(b); if (a !== b) parent[b] = a; }
-  var seen = { email: {}, iein: {}, name: {} };
+  var seen = { email: {}, name: {} };
   state.participants.forEach(function(p){
     parent[p.id] = p.id;
-    var keys = { email: (p.email || "").trim().toLowerCase(), iein: (p.iein || "").trim().toLowerCase(), name: dupNameKey(p) };
+    var keys = { email: (p.email || "").trim().toLowerCase(), name: dupNameKey(p) };
     Object.keys(keys).forEach(function(k){
       var v = keys[k];
       if (!v) return;
@@ -2270,7 +2287,7 @@ function participantSessionCounts(id){
 function bestKeepId(ids){
   function score(id){
     var p = participantById(id), c = participantSessionCounts(id);
-    var filled = ["firstName","lastName","school","email","iein","role"].filter(function(f){ return (p[f] || "").toString().trim(); }).length;
+    var filled = ["firstName","lastName","school","email","role"].filter(function(f){ return (p[f] || "").toString().trim(); }).length;
     return c.signed * 100 + filled;
   }
   return ids.slice().sort(function(a, b){ return score(b) - score(a); })[0];
@@ -2279,7 +2296,6 @@ function dupReason(ids){
   var ps = ids.map(participantById), why = [];
   function same(fn){ var v = ps.map(fn).filter(Boolean); return v.length > 1 && v.some(function(x, i){ return v.indexOf(x) !== i; }); }
   if (same(function(p){ return (p.email || "").trim().toLowerCase(); })) why.push("same email");
-  if (same(function(p){ return (p.iein || "").trim().toLowerCase(); })) why.push("same IEIN");
   if (same(dupNameKey)) why.push("same name");
   return why.length ? why.join(", ") : "selected by you";
 }
@@ -2289,12 +2305,12 @@ function mergeGroupHTML(ids, gi){
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><b>' + esc(fullName(participantById(keep))) + '</b><span class="dup-why">' + esc(dupReason(ids)) + '</span>' +
       '<div style="flex:1;"></div>' +
       '<button type="button" class="btn btn-primary btn-sm" data-action="merge-group" data-group="' + gi + '">Merge into one</button></div>' +
-    '<table><thead><tr><th title="Untick anyone who is a different person">Include</th><th title="The entry to keep; blank details are filled in from the others">Keep</th><th>Name</th><th>School</th><th>Email</th><th>IEIN</th><th>Role</th><th>Signed up / attended</th></tr></thead><tbody>';
+    '<table><thead><tr><th title="Untick anyone who is a different person">Include</th><th title="The entry to keep; blank details are filled in from the others">Keep</th><th>Name</th><th>School</th><th>Email</th><th>Role</th><th>Signed up / attended</th></tr></thead><tbody>';
   ids.forEach(function(id){
     var p = participantById(id), c = participantSessionCounts(id);
     html += '<tr><td><input type="checkbox" class="dup-include" data-id="' + id + '" checked></td>' +
       '<td><input type="radio" name="dup-keep-' + gi + '" class="dup-keep" value="' + id + '"' + (id === keep ? ' checked' : '') + '></td>' +
-      '<td>' + esc(fullName(p)) + '</td><td>' + esc(p.school || "") + '</td><td>' + esc(p.email || "") + '</td><td>' + esc(p.iein || "") + '</td><td>' + esc(p.role || "") + '</td>' +
+      '<td>' + esc(fullName(p)) + '</td><td>' + esc(p.school || "") + '</td><td>' + esc(p.email || "") + '</td><td>' + esc(p.role || "") + '</td>' +
       '<td>' + c.signed + ' / ' + c.attended + '</td></tr>';
   });
   return html + '</tbody></table></div>';
@@ -2303,7 +2319,7 @@ function mergeModalHTML(groups, title, intro){
   ui.dupGroups = groups;
   var html = '<div class="modal-header"><h3>' + esc(title) + '</h3><button type="button" class="modal-close" data-action="close-modal">&times;</button></div><div class="modal-body">';
   if (!groups.length){
-    html += '<div class="empty-note">No duplicates found. Everyone has a different name, email and IEIN. If someone is listed under two spellings, tick both in the list and use <b>Merge selected</b>.</div>';
+    html += '<div class="empty-note">No duplicates found. Everyone has a different name and email. If someone is listed under two spellings, tick both in the list and use <b>Merge selected</b>.</div>';
   } else {
     html += '<p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">' + intro + '</p>';
     html += '<div style="max-height:60vh;overflow-y:auto;">' + groups.map(mergeGroupHTML).join("") + '</div>';
@@ -2321,7 +2337,7 @@ function mergeParticipants(keepId, others){
   others = others.filter(function(id){ return id !== keepId && participantById(id); });
   others.forEach(function(id){
     var o = participantById(id);
-    ["firstName","lastName","school","email","iein","role"].forEach(function(f){
+    ["firstName","lastName","school","email","role"].forEach(function(f){
       if (!(keep[f] || "").toString().trim() && (o[f] || "").toString().trim()) keep[f] = o[f];
     });
     keep.custom = keep.custom || {};
@@ -2353,7 +2369,6 @@ function participantDetailModalHTML(participantId){
   html += '<div style="display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:18px;font-size:13px;">';
   if (p.school) html += '<div><span style="color:var(--text-muted);">School</span><br>' + esc(p.school) + '</div>';
   if (p.email) html += '<div><span style="color:var(--text-muted);">Email</span><br>' + esc(p.email) + '</div>';
-  if (p.iein) html += '<div><span style="color:var(--text-muted);">IEIN</span><br>' + esc(p.iein) + '</div>';
   if (p.role) html += '<div><span style="color:var(--text-muted);">Role</span><br>' + esc(p.role) + '</div>';
   state.customFields.forEach(function(f){
     var val = p.custom && p.custom[f];
@@ -2387,7 +2402,6 @@ function participantCells(p){
   html += '<td><input type="text" value="' + attr(p.lastName||"") + '" data-field="lastName" data-participant="' + p.id + '"></td>';
   html += '<td><input type="text" value="' + attr(p.school||"") + '" data-field="school" data-participant="' + p.id + '"></td>';
   html += '<td><input type="text" value="' + attr(p.email||"") + '" data-field="email" data-participant="' + p.id + '"></td>';
-  html += '<td><input type="text" value="' + attr(p.iein||"") + '" data-field="iein" data-participant="' + p.id + '"></td>';
   html += '<td>' + roleSelectHTML('data-field="role" data-participant="' + p.id + '" aria-label="Role"', p.role || "") + '</td>';
   state.customFields.forEach(function(f){
     var val = (p.custom && p.custom[f]) || "";
@@ -4083,7 +4097,6 @@ function attendeeModalHTML(sessionId){
         '<div class="field"><label>Email</label><input type="email" name="email"></div>' +
       '</div>' +
       '<div class="field-row">' +
-        '<div class="field"><label>IEIN</label><input type="text" name="iein"></div>' +
         '<div class="field"><label>Role</label>' + roleSelectHTML('name="role"', "") + '</div>' +
       '</div>' +
     '</div>' +
@@ -4406,7 +4419,7 @@ var ACTIONS = {
     var firstName = (fd.get("firstName")||"").toString().trim();
     var lastName = (fd.get("lastName")||"").toString().trim();
     if (!firstName) return;
-    var p = { id: uid(), firstName: firstName, lastName: lastName, school: (fd.get("school")||"").toString(), email: (fd.get("email")||"").toString(), iein: (fd.get("iein")||"").toString(), role: normalizeRole(fd.get("role")), custom: {} };
+    var p = { id: uid(), firstName: firstName, lastName: lastName, school: (fd.get("school")||"").toString(), email: (fd.get("email")||"").toString(), role: normalizeRole(fd.get("role")), custom: {} };
     state.participants.push(p);
     var ev = eventById(eventId);
     if (ev){ ev.attendeeIds = ev.attendeeIds || []; ev.attendeeIds.push(p.id); }
@@ -4488,12 +4501,21 @@ var ACTIONS = {
   },
   "view-participant": function(t){ openModal(participantDetailModalHTML(t.getAttribute("data-id")), true); },
   "goto-session": function(t){ ui.attendanceSession = t.getAttribute("data-id"); closeModal(); render(); },
+  "delete-ieins": function(){
+    var n = savedIeinCount();
+    confirmModal("This permanently deletes the IEINs saved for " + n + (n === 1 ? " person" : " people") + " from the shared calendar, for everyone. Names, schools, emails and attendance stay. If you still need the numbers, cancel, use Export backup and store that file somewhere approved first. This can't be undone.", function(){
+      removeIeins(state);
+      saveState(); render();
+      alertModal("The saved IEINs were removed. Backups and spreadsheets downloaded earlier may still contain them.", "IEINs deleted");
+    }, { title: "Delete saved IEINs?", confirmLabel: "Delete IEINs" });
+  },
   "add-field": function(){ openModal(addFieldModalHTML()); },
   "submit-add-field": function(form){
     var fd = new FormData(form);
     var name = (fd.get("fieldName")||"").toString().trim();
     if (!name) return;
     if (name.toLowerCase() === "role"){ closeModal(); return; } /* Role is a built-in column */
+    if (isIeinField(name)){ closeModal(); alertModal("This calendar no longer stores IEINs.", "Field not added"); return; }
     var exists = state.customFields.some(function(f){ return f.toLowerCase() === name.toLowerCase(); });
     if (!exists) state.customFields.push(name);
     saveState(); closeModal(); render();
@@ -5139,14 +5161,14 @@ function matchCanonical(h){
   if (NAME_HEADERS.indexOf(n) !== -1) return "name";
   if (SCHOOL_HEADERS.indexOf(n) !== -1) return "school";
   if (EMAIL_HEADERS.indexOf(n) !== -1) return "email";
-  if (IEIN_HEADERS.indexOf(n) !== -1) return "iein";
+  if (IEIN_HEADERS.indexOf(n) !== -1) return "ignore"; /* IEINs are never imported */
   if (ROLE_HEADERS.indexOf(n) !== -1) return "role";
   if (ATTENDED_HEADERS.indexOf(n) !== -1) return "attended";
   if (IGNORED_HEADERS.indexOf(n) !== -1) return "ignore";
   /* Looser matching for headers from Zoom, Teams, Google Forms, etc.
      e.g. "User Email", "Participant First Name", "Name (Original Name)", "Full Name". */
   if (/e?mail/.test(n)) return "email";
-  if (/iein|educatorid/.test(n)) return "iein";
+  if (/iein|educatorid/.test(n)) return "ignore"; /* IEINs are never imported */
   if (/first.*name|givenname|firstname/.test(n)) return "firstName";
   if (/last.*name|surname|familyname/.test(n)) return "lastName";
   if (/school|district|organi[sz]ation|institution|employer|company/.test(n)) return "school";
@@ -5214,7 +5236,7 @@ function importRows(headerRow, dataRows, targetSessionId){
   var count = 0;
   dataRows.forEach(function(r){
     if (!r || r.every(function(c){ return String(c===undefined?"":c).trim() === ""; })) return;
-    var rec = { firstName: "", lastName: "", name: "", school: "", email: "", iein: "", role: "", attended: null, custom: {} };
+    var rec = { firstName: "", lastName: "", name: "", school: "", email: "", role: "", attended: null, custom: {} };
     mapping.forEach(function(m, idx){
       var val = r[idx] !== undefined ? String(r[idx]).trim() : "";
       if (m.canon === "ignore"){ /* known field, not imported (e.g. a computed session count) */ }
@@ -5238,13 +5260,12 @@ function importRows(headerRow, dataRows, targetSessionId){
       if (rec.lastName) existing.lastName = rec.lastName;
       if (rec.school) existing.school = rec.school;
       if (rec.email) existing.email = rec.email;
-      if (rec.iein) existing.iein = rec.iein;
       if (rec.role) existing.role = normalizeRole(rec.role);
       existing.custom = existing.custom || {};
       Object.keys(rec.custom).forEach(function(k){ if (rec.custom[k]) existing.custom[k] = rec.custom[k]; });
       target = existing;
     } else {
-      target = { id: uid(), firstName: rec.firstName, lastName: rec.lastName, school: rec.school, email: rec.email, iein: rec.iein, role: normalizeRole(rec.role), custom: rec.custom };
+      target = { id: uid(), firstName: rec.firstName, lastName: rec.lastName, school: rec.school, email: rec.email, role: normalizeRole(rec.role), custom: rec.custom };
       state.participants.push(target);
     }
     if (targetSessionId){
@@ -5384,12 +5405,12 @@ function csvEscape(v){
   return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 function exportParticipantsCSV(){
-  var headers = ["First Name","Last Name","School","Email","IEIN","Role"].concat(state.customFields).concat(["Sessions Signed Up","Sessions Attended"]);
+  var headers = ["First Name","Last Name","School","Email","Role"].concat(state.customFields).concat(["Sessions Signed Up","Sessions Attended"]);
   var rows = [headers];
   sortedParticipants(state.participants).forEach(function(p){
     var signedCount = state.events.filter(function(e){ return signedUpIds(e).indexOf(p.id) !== -1; }).length;
     var attendedCount = state.events.filter(function(e){ return didAttend(e, p.id); }).length;
-    var row = [p.firstName||"", p.lastName||"", p.school||"", p.email||"", p.iein||"", p.role||""];
+    var row = [p.firstName||"", p.lastName||"", p.school||"", p.email||"", p.role||""];
     state.customFields.forEach(function(f){ row.push((p.custom && p.custom[f]) || ""); });
     row.push(signedCount, attendedCount);
     rows.push(row);
@@ -5420,20 +5441,20 @@ function slugify(s){
 function sessionAttendanceRows(session){
   var attendees = sortedParticipants(signedUpIds(session).map(participantById).filter(Boolean));
   return attendees.map(function(p){
-    var row = [session.title, eventDateRangeLabel(session), didAttend(session, p.id) ? "Yes" : "No", p.firstName||"", p.lastName||"", p.school||"", p.email||"", p.iein||"", p.role||""];
+    var row = [session.title, eventDateRangeLabel(session), didAttend(session, p.id) ? "Yes" : "No", p.firstName||"", p.lastName||"", p.school||"", p.email||"", p.role||""];
     state.customFields.forEach(function(f){ row.push((p.custom && p.custom[f]) || ""); });
     return row;
   });
 }
 
 function exportSessionAttendanceCSV(session){
-  var headers = ["Session","Date","Attended","First Name","Last Name","School","Email","IEIN","Role"].concat(state.customFields);
+  var headers = ["Session","Date","Attended","First Name","Last Name","School","Email","Role"].concat(state.customFields);
   var rows = [headers].concat(sessionAttendanceRows(session));
   downloadCSVRows(rows, "attendance_" + slugify(session.title) + ".csv");
 }
 
 function exportAllAttendanceCSV(){
-  var headers = ["Session","Date","Attended","First Name","Last Name","School","Email","IEIN","Role"].concat(state.customFields);
+  var headers = ["Session","Date","Attended","First Name","Last Name","School","Email","Role"].concat(state.customFields);
   var sessions = sortedEvents().filter(function(e){ return attendanceBoardIds().indexOf(e.boardId) !== -1; });
   var rows = [headers];
   sessions.forEach(function(session){
@@ -5485,6 +5506,7 @@ function handleBackupFile(file){
       state = ensureDefaults(restored);
       state.participants.forEach(migrateParticipant);
       dropRoleCustomField(state);
+      removeIeins(state); /* older backups may still contain them */
       ui = { attendanceSession: "directory", budgetTab: "overview", budgetDetailId: null, dragEventId: null, participantSearch: "", mailingListBoardId: null, mailingListDomain: "all", attendanceGroupCollapsed: {}, budgetChartsBoardFilter: "all", budgetSortField: null, budgetSortCategory: null, budgetSortDir: "asc", lineItemGroupCollapsed: {}, reportGroupKeys: null, reportFrom: "", reportTo: "", reportPreset: "all" };
       saveState(); render();
       alertModal("Backup restored successfully.", "Import complete");
@@ -5517,7 +5539,9 @@ function startCloudSync(){
   showAuthGate("Loading the shared calendar…", false);
   stateDocRef.get().then(function(snap){
     if (snap.exists){
+      var retired = (snap.data().participants || []).some(function(p){ return p.role === "Preservice Teacher"; });
       state = buildState(snap.data());
+      if (retired) persist(state, 0); /* store the updated roles right away */
     } else {
       state = buildState(null);
       persist(state, 0);
