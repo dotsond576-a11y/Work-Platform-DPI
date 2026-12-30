@@ -4128,13 +4128,16 @@ function closeModal(){ document.getElementById("modal-root").innerHTML = ""; }
 function confirmModal(message, onConfirm, opts){
   opts = opts || {};
   var html = '<div class="modal-header"><h3>' + esc(opts.title || "Are you sure?") + '</h3><button type="button" class="modal-close" data-action="close-modal">&times;</button></div>' +
-    '<div class="modal-body"><p style="margin:0;color:var(--text);line-height:1.5;">' + esc(message) + '</p></div>' +
+    '<div class="modal-body"><p style="margin:0;color:var(--text);line-height:1.5;">' + esc(message) + '</p>' +
+      (opts.checkbox ? '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;line-height:1.5;"><input type="checkbox" id="' + opts.checkbox.id + '" style="width:auto;margin-top:4px;"><span>' + esc(opts.checkbox.label) + '</span></label>' : '') + '</div>' +
     '<div class="modal-footer"><button type="button" class="btn" data-action="close-modal">Cancel</button>' +
     '<button type="button" class="btn btn-danger" id="confirm-modal-yes">' + esc(opts.confirmLabel || "Delete") + '</button></div>';
   openModal(html);
   document.getElementById("confirm-modal-yes").addEventListener("click", function(){
+    var box = opts.checkbox && document.getElementById(opts.checkbox.id);
+    var checked = !!(box && box.checked);
     closeModal();
-    onConfirm();
+    onConfirm(checked);
   });
 }
 
@@ -4998,13 +5001,25 @@ var ACTIONS = {
   },
   "remove-funding-source": function(t){
     var name = t.getAttribute("data-name");
-    var funds = [], lines = 0;
+    var funds = [], lines = 0, budgetLines = 0;
     FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ if (sameSource(f.source, name)) funds.push(f); }); });
     state.events.forEach(function(ev){ (ev.budgetItems || []).forEach(function(it){ if (sameSource(it.funds, name)) lines++; }); });
+    var eachLinePaidBy = function(list, fn){
+      ((state.proposedBudget && state.proposedBudget.categories) || []).forEach(function(cat){
+        (cat.subtopics || []).forEach(function(sub){ if (sub.fundId && list.some(function(f){ return f.id === sub.fundId; })) fn(sub); });
+      });
+    };
+    eachLinePaidBy(funds, function(){ budgetLines++; });
     var used = [];
     if (funds.length) used.push(funds.length + (funds.length === 1 ? " fund" : " funds") + " on the Funding tab");
+    if (budgetLines) used.push(budgetLines + " budget line" + (budgetLines === 1 ? "" : "s") + " on the Spending tab");
     if (lines) used.push(lines + " event line item" + (lines === 1 ? "" : "s"));
-    confirmModal('Remove "' + name + '" from every page?' + (used.length ? ' It will be cleared from ' + used.join(" and ") + '. Those records and their amounts stay, under "No funding source".' : '') + ' Any Carried Over amounts typed for it are deleted.', function(){
+    confirmModal('Remove "' + name + '" from every page?' + (used.length ? ' It will be cleared from ' + used.join(", ") + '. Those records, amounts and expenses stay, but the budget lines will have no fund, so pick a new one for them on the Spending tab.' : '') + ' Any Carried Over amounts typed for it are deleted.', function(deleteFunds){
+      // Release every budget line paid from this source, so nothing stays allocated to it.
+      var its = [];
+      FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ if (sameSource(f.source, name)) its.push(f); }); });
+      eachLinePaidBy(its, function(sub){ sub.fundId = ""; });
+      if (deleteFunds) FUNDING_SECTIONS.forEach(function(pair){ state.funding[pair[0]] = fundingList(pair[0]).filter(function(f){ return its.indexOf(f) === -1; }); });
       var clear = function(obj, key){ if (sameSource(obj[key], name)) obj[key] = ""; };
       state.fundingSources = fundingSources().filter(function(n){ return !sameSource(n, name); });
       FUNDING_SECTIONS.forEach(function(pair){ fundingList(pair[0]).forEach(function(f){ clear(f, "source"); }); });
@@ -5015,7 +5030,8 @@ var ACTIONS = {
       });
       if (sameSource(ui.sourceReportSource, name)) ui.sourceReportSource = "";
       saveState(); render();
-    }, { title: "Remove funding source?", confirmLabel: "Remove" });
+    }, { title: "Remove funding source?", confirmLabel: "Remove",
+      checkbox: funds.length ? { id: "remove-source-funds", label: "Also delete its " + (funds.length === 1 ? "fund" : funds.length + " funds") + " from the Funding tab: " + funds.map(function(f){ return (f.name || "Untitled fund") + " (" + fmtMoney(f.amount) + ")"; }).join(", ") } : null });
   },
   "toggle-sr": function(t){
     var key = t.getAttribute("data-key");
